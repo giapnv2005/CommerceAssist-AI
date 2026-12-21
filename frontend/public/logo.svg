@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <circle cx="32" cy="32" r="30" fill="#06b6d4" />
+  <!-- simple white center dot to add subtle depth -->
+  <circle cx="32" cy="32" r="10" fill="rgba(255,255,255,0.12)" />
+</svg>

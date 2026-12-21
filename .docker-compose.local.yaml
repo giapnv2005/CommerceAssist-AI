@@ -1,0 +1,11 @@
+services:
+  minio:
+    image: rustfs/rustfs:latest
+    command: !reset null
+    volumes: !override
+      - rustfs_data:/data
+    environment:
+      RUSTFS_ACCESS_KEY: ${MINIO_ROOT_USER}
+      RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+volumes:
+  rustfs_data:

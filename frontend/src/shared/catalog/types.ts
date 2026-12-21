@@ -1,0 +1,20 @@
+export type Product = {
+  id: string;
+  title: string;
+  category: string;
+  brand: string;
+  description: string;
+  price: number;
+  stock: number;
+  rating: number;
+  image: string | null;
+  active: boolean;
+  currency: "VND" | "USD";
+  sale_price: number | null;
+  can_order: boolean;
+  model?: string | null;
+  source_name?: string | null;
+  source_url?: string | null;
+  source_synced_at?: string | null;
+  specifications?: { name: string; value: string }[];
+};

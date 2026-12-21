@@ -1,0 +1,41 @@
+.assistant {
+  max-inline-size: 780px;
+  margin-inline: auto;
+}
+
+.assistant-admin {
+  max-inline-size: 460px;
+  margin-inline: auto;
+  padding-block: 16px;
+}
+
+.assistant form input {
+  flex: 1;
+}
+
+.exchange {
+  display: grid;
+  gap: 8px;
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.exchange a {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.exchange a:hover {
+  text-decoration: underline;
+}
+
+.question {
+  margin: 0;
+  background: var(--accent);
+  color: #ffffff;
+  border-radius: 16px 16px 4px 16px;
+  padding: 9px 14px;
+  justify-self: end;
+  max-inline-size: 82%;
+  font-size: 14.5px;
+}

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="56" viewBox="0 0 240 56" fill="none">
+  <g>
+    <circle cx="28" cy="28" r="20" fill="#06b6d4" />
+    <circle cx="28" cy="28" r="6" fill="rgba(255,255,255,0.12)" />
+    <text x="64" y="36" fill="#111827" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="800">E‑Commerce</text>
+  </g>
+</svg>
