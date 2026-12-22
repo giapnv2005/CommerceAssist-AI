@@ -96,7 +96,7 @@ try {
   await waitText("Kết quả cho");
   await waitText(item.title);
   await click(`.product-card[href="/product/${item.id}"]`);
-  await waitText("Đăng nhập để mua");
+  await waitText("Thêm vào giỏ");
   if (item.source_url) {
     await waitText("Thông số kỹ thuật");
     const imageResult = await until(() => evaluate(`
@@ -105,7 +105,7 @@ try {
     `), "source product image or unavailable state");
     console.log(`Product detail image: ${imageResult}`);
   }
-  await click(".detail-grid a.primary");
+  await click(".detail-grid a.secondary");
   await until(() => evaluate(`!!${selector('[name="username"]')}`), "login form");
   await fill("username", username);
   await fill("password", password);

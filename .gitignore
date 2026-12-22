@@ -80,3 +80,6 @@ temp/
 ehthumbs.db
 Thumbs.db
 Desktop.ini
+
+# Local agent instructions
+AGENTS.md

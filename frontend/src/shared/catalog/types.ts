@@ -1,3 +1,19 @@
+export type ProductVariant = {
+  id: string;
+  sku: string;
+  name: string;
+  attributes: Record<string, string>;
+  price: number;
+  stock: number;
+  active: boolean;
+};
+
+export type ProductGalleryItem = {
+  id: string | null;
+  url: string;
+  alt_text: string;
+};
+
 export type Product = {
   id: string;
   title: string;
@@ -17,4 +33,6 @@ export type Product = {
   source_url?: string | null;
   source_synced_at?: string | null;
   specifications?: { name: string; value: string }[];
+  variants?: ProductVariant[];
+  gallery?: ProductGalleryItem[];
 };

@@ -51,6 +51,7 @@ class CreateUserRequest(BaseModel):
 class UserResponse(BaseModel):
     id: UUID
     username: str
+    email: Optional[str] = None
     is_active: bool
     role: Optional[str] = None
     created_at: Optional[datetime] = None

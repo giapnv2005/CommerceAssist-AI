@@ -2,15 +2,16 @@ import { BrowserRouter, Link, Route, Routes, useNavigate, useSearchParams } from
 import { ArrowUpRight, Headphones, LogIn, LogOut, Search, ShoppingBag, UserRound, Zap } from "lucide-react";
 import { AuthProvider, useAuth } from "./shared/auth";
 import { categoryItems } from "./shared/catalog";
-import { Access, Account } from "./features/accounts";
+import { Access, Account, ProfilePage } from "./features/accounts";
 import { Assistant, AssistantAdmin } from "./features/assistant";
 import { Backoffice, Inventory, ManageAccounts } from "./features/backoffice";
-import { Catalog, ProductPage } from "./features/catalog";
-import { BasketProvider, CheckoutPage, OrdersPage, useBasket } from "./features/orders";
+import { Catalog, ComparePage, ProductPage, WishlistPage } from "./features/catalog";
+import { BasketProvider, CheckoutPage, OrdersPage, SandboxPaymentPage, useBasket } from "./features/orders";
 import { Support } from "./features/support";
 import "./App.css";
 
 const customers = ["customer"];
+const allRoles = ["customer", "staff", "admin"];
 const staff = ["staff", "admin"];
 const admins = ["admin"];
 
@@ -67,6 +68,9 @@ function Header() {
                   <span>Quản lý</span>
                 </Link>
               )}
+              <Link to="/profile">
+                <span>Tài khoản</span>
+              </Link>
               <button type="button" onClick={logout} aria-label="Thoát tài khoản">
                 <LogOut size={16} aria-hidden="true" />
                 <span>Thoát</span>
@@ -105,11 +109,19 @@ function Header() {
             );
           })}
           {user?.role === "customer" && (
-            <Link className="help-link" to="/support">
-              <Headphones size={16} aria-hidden="true" />
-              <span>Hỗ trợ</span>
-            </Link>
+            <>
+              <Link className="help-link" to="/wishlist">
+                <span>Yêu thích</span>
+              </Link>
+              <Link className="help-link" to="/support">
+                <Headphones size={16} aria-hidden="true" />
+                <span>Hỗ trợ</span>
+              </Link>
+            </>
           )}
+          <Link className="help-link" to="/compare">
+            <span>So sánh</span>
+          </Link>
         </nav>
       </div>
     </header>
@@ -182,6 +194,11 @@ function ProductDetailRoute() {
   return <ProductPage onAddToCart={add} />;
 }
 
+function AssistantRoute() {
+  const { add } = useBasket();
+  return <Assistant onAddToCart={add} />;
+}
+
 function Store() {
   const { user } = useAuth();
   const account = String(user?.id ?? "guest");
@@ -192,11 +209,15 @@ function Store() {
         <Routes>
           <Route path="/" element={<Catalog />} />
           <Route path="/product/:id" element={<ProductDetailRoute />} />
+          <Route path="/compare" element={<ComparePage />} />
+          <Route path="/wishlist" element={<Access roles={customers}><WishlistPage /></Access>} />
           <Route path="/login" element={<Account key="login" />} />
           <Route path="/register" element={<Account key="register" register />} />
-          <Route path="/cart" element={<Access roles={customers}><CheckoutPage /></Access>} />
+          <Route path="/profile" element={<Access roles={allRoles}><ProfilePage /></Access>} />
+          <Route path="/cart" element={<CheckoutPage />} />
+          <Route path="/payment/sandbox/:orderId" element={<Access roles={customers}><SandboxPaymentPage /></Access>} />
           <Route path="/orders" element={<Access roles={customers}><OrdersPage /></Access>} />
-          <Route path="/assistant" element={<Access roles={customers}><Assistant /></Access>} />
+          <Route path="/assistant" element={<AssistantRoute />} />
           <Route path="/support" element={<Access roles={customers}><Support /></Access>} />
           <Route path="/operations" element={<Access roles={staff}><Backoffice /></Access>} />
           <Route path="/operations/orders" element={<Access roles={staff}><OrdersPage operations /></Access>} />
@@ -215,7 +236,7 @@ function Store() {
           />
         </Routes>
       </main>
-      {user?.role === "customer" && (
+      {(!user || user.role === "customer") && (
         <Link to="/assistant" className="chat-launch">
           <Headphones size={18} aria-hidden="true" />
           <span>Tư vấn sản phẩm</span>

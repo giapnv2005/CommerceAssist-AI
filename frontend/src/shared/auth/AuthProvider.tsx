@@ -76,11 +76,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
     setAccessToken(null);
     setUser(null);
-    try {
-      localStorage.removeItem("cart_items");
-    } catch (e) {
-      void e;
-    }
     navigate("/login");
   }, [api, navigate]);
 

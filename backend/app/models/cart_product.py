@@ -11,7 +11,7 @@ class CartProduct(Base):
     cart_id = Column(UUID(as_uuid=True), ForeignKey("carts.id", ondelete="CASCADE"), nullable=False)
     product_id = Column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
     quantity = Column(Integer, nullable=False, server_default=text("1"))
-    unit_price = Column(Numeric(10, 2), nullable=True)
+    unit_price = Column(Numeric(14, 2), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), server_onupdate=func.now(), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     

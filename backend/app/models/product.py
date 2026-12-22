@@ -21,7 +21,7 @@ class Product(Base):
     reference_currency = Column(String(3))
     source_name = Column(String(100))
     model_code = Column(String(255))
-    price = Column(Numeric(10, 2), nullable=False)
+    price = Column(Numeric(14, 2), nullable=False)
     rating = Column(Numeric(3, 2), nullable=False)
     img_key = Column(String(length=512), nullable=True, index=True) 
     is_active = Column(Boolean(), nullable=False, server_default=text('true'))

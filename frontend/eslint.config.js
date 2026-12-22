@@ -19,4 +19,28 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    files: ["src/features/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "../accounts/*",
+                "../assistant/*",
+                "../backoffice/*",
+                "../catalog/*",
+                "../orders/*",
+                "../support/*",
+                "../../features/*/*",
+              ],
+              message: "Strict Feature-Based: cấm import sâu nội bộ của feature khác; hãy dùng public barrel hoặc tầng shared.",
+            },
+          ],
+        },
+      ],
+    },
+  },
 ]);

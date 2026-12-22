@@ -157,3 +157,78 @@ class ShopIntegrationTests(TestCase):
             self.assertFalse(db.get(Product, seed_id).is_active)
             self.assertTrue(db.get(Product, self.product).is_active)
             self.assertEqual(db.query(Product).filter(Product.source_url == products[0].source_url).one().stock, 7)
+
+    def test_p0_account_deactivation_and_high_value_order(self):
+        with Session(bind=self.connection, join_transaction_mode="create_savepoint") as db:
+            expensive = Product(id=uuid4(), title="Workstation Cao Cấp", brand="Integration", category="Laptop",
+                                stock=5, price=120_000_000, rating=5, description="Đơn vượt 100 triệu")
+            db.add(expensive)
+            db.commit()
+            expensive_id = str(expensive.id)
+        high_payload = {**self.payload, "request_id": str(uuid4()), "items": [{"id": expensive_id, "quantity": 1}]}
+        high_order = self.post("/orders", high_payload, "customer")
+        self.assertEqual(high_order.status_code, 201, high_order.text)
+        self.assertEqual(high_order.json()["total"], 120_000_000)
+        locked = self.patch(f"/accounts/{self.users['other']}", {"is_active": False}, "admin")
+        self.assertEqual(locked.status_code, 200)
+        self.assertFalse(locked.json()["is_active"])
+        self.assertEqual(self.get("/orders", "other").status_code, 401)
+
+    def test_p1_p2_cart_sandbox_reviews_wishlist_dashboard_and_guest_chat(self):
+        merged = self.post("/cart/merge", {"items": [{"id": self.product, "quantity": 1}]}, "customer")
+        self.assertEqual(merged.status_code, 200)
+        self.assertEqual(merged.json()["subtotal"], 10_000_000)
+
+        guest_chat = self.client.post("/api/shop/assistant/stream", json={"message": "laptop dưới 15 triệu"})
+        self.assertEqual(guest_chat.status_code, 200)
+        self.assertIn(self.product, guest_chat.text)
+
+        sandbox_payload = {
+            **self.payload,
+            "request_id": str(uuid4()),
+            "payment_method": "vnpay_sandbox",
+        }
+        created = self.post("/orders", sandbox_payload, "customer")
+        self.assertEqual(created.status_code, 201, created.text)
+        order_id = created.json()["id"]
+        session = self.get(f"/orders/{order_id}/sandbox-payment", "customer")
+        self.assertEqual(session.status_code, 200)
+        paid = self.post(
+            f"/orders/{order_id}/sandbox-payment/callback",
+            {"action": "success", "signature": session.json()["signature"]},
+            "customer",
+        )
+        self.assertEqual(paid.status_code, 200)
+        self.assertEqual(paid.json()["payment_status"], "paid")
+        self.assertEqual(paid.json()["status"], "confirmed")
+
+        self.assertEqual(
+            self.post(f"/catalog/{self.product}/reviews", {"rating": 5, "comment": "Chưa hoàn tất đơn"}, "customer").status_code,
+            403,
+        )
+        self.assertEqual(
+            self.patch(f"/operations/orders/{order_id}", {"status": "shipping", "tracking_code": "VN123456"}, "staff").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.patch(f"/operations/orders/{order_id}", {"status": "fulfilled"}, "staff").status_code,
+            200,
+        )
+        review = self.post(
+            f"/catalog/{self.product}/reviews",
+            {"rating": 5, "comment": "Máy chạy rất mượt, giao hàng nhanh"},
+            "customer",
+        )
+        self.assertEqual(review.status_code, 201, review.text)
+
+        self.assertEqual(self.post(f"/wishlist/{self.product}", {}, "customer").status_code, 201)
+        self.assertEqual(len(self.get("/wishlist", "customer").json()), 1)
+
+        dashboard = self.get("/operations/dashboard", "staff")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertGreaterEqual(dashboard.json()["fulfilled_revenue"], 10_000_000)
+        audits = self.get("/operations/audit-logs", "admin")
+        self.assertEqual(audits.status_code, 200)
+        self.assertTrue(len(audits.json()) >= 1)
+
+

@@ -206,6 +206,34 @@ async def logout(request: Request, db: db_dependency, response: Response):
 
 
 @router.get("/me", response_model=UserResponse)
-@limiter.limit("10/minute")
+@limiter.limit("30/minute")
 async def read_current_user(request: Request, current_user: Annotated[User, Depends(get_current_user)]):
     return current_user
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+    confirm_password: str
+
+
+@router.post("/change-password")
+@limiter.limit("10/minute")
+async def change_password(
+    request: Request,
+    payload: ChangePasswordRequest,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: db_dependency,
+):
+    if len(payload.new_password) < 8:
+        raise HTTPException(status_code=422, detail="Mật khẩu mới phải có ít nhất 8 ký tự")
+    if payload.new_password != payload.confirm_password:
+        raise HTTPException(status_code=422, detail="Mật khẩu xác nhận không khớp")
+    if not bcrypt_context.verify(payload.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không đúng")
+    current_user.hashed_password = bcrypt_context.hash(payload.new_password)
+    db.query(RefreshToken).filter(RefreshToken.user_id == current_user.id).update({"revoked": True})
+    db.commit()
+    issue_refresh_token(current_user, db, response)
+    return {"msg": "Đã đổi mật khẩu thành công"}
