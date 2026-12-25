@@ -3,6 +3,7 @@ import React, {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -95,7 +96,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     failedQueueRef.current = [];
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const reqInterceptor = api.interceptors.request.use((config) => {
       if (accessToken && !config.headers.Authorization) {
         config.headers = config.headers ?? {};

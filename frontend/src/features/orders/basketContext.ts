@@ -3,10 +3,16 @@ import type { Product } from "../../shared/catalog";
 
 export type BasketLine = { product: Product; quantity: number };
 
+export function basketItem({ product, quantity }: BasketLine) {
+  return { id: product.id, variant_id: product.variant_id, quantity };
+}
+
 export type Basket = {
   lines: BasketLine[];
   add: (product: Product) => boolean;
-  change: (id: string, quantity: number) => void;
+  change: (product: Product, quantity: number) => void;
+  syncing: boolean;
+  syncError: string;
   clear: () => void;
 };
 

@@ -32,6 +32,7 @@ class ShopIntegrationTests(TestCase):
 
         app.dependency_overrides[get_db] = request_session
         self.addCleanup(app.dependency_overrides.pop, get_db)
+        self.enterContext(patch("app.services.image_service.ensure_bucket"))
         self.client = self.enterContext(TestClient(app, raise_server_exceptions=True))
         with Session(bind=self.connection, join_transaction_mode="create_savepoint") as db:
             self.headers = {}
@@ -69,6 +70,79 @@ class ShopIntegrationTests(TestCase):
         self.assertEqual(self.patch(f"/accounts/{self.users['admin']}", {"role": "staff"}, "admin").status_code, 409)
         self.assertEqual(self.patch(f"/accounts/{self.users['other']}", {"role": "staff"}, "admin").status_code, 200)
         self.assertEqual(self.get("/operations/orders", "other").status_code, 200)
+
+    def test_variant_basket_checkout_and_stock_restoration(self):
+        def create(sku, price, stock):
+            response = self.post(f"/inventory/{self.product}/variants", {
+                "sku": sku, "name": sku, "price": price, "stock": stock,
+            }, "admin")
+            self.assertEqual(response.status_code, 201, response.text)
+            return response.json()["id"]
+
+        small = create("RAM-8", 8_000_000, 4)
+        large = create("RAM-16", 12_000_000, 1)
+        self.assertEqual(self.post("/orders", self.payload, "customer").status_code, 409)
+        lines = [
+            {"id": self.product, "variant_id": small, "quantity": 2},
+            {"id": self.product, "variant_id": large, "quantity": 1},
+        ]
+        merged = self.post("/cart/merge", {"items": lines}, "customer")
+        self.assertEqual(merged.status_code, 200, merged.text)
+        self.assertEqual(merged.json()["subtotal"], 28_000_000)
+        self.assertEqual(len(merged.json()["items"]), 2)
+        outdated = {**lines[1], "expected_price": 10_000_000}
+        rejected = self.post("/orders", {**self.payload, "items": [lines[0], outdated]}, "customer")
+        self.assertEqual(rejected.status_code, 409)
+        changed = self.client.put(
+            f"/api/shop/cart/items/{self.product}",
+            headers=self.headers["customer"], json={"quantity": 1, "variant_id": small},
+        )
+        self.assertEqual(changed.json()["subtotal"], 20_000_000)
+        deleted = self.client.delete(
+            f"/api/shop/cart/items/{self.product}?variant_id={large}", headers=self.headers["customer"]
+        )
+        self.assertEqual([line["product"]["variant_id"] for line in deleted.json()["items"]], [small])
+        payload = {**self.payload, "items": lines}
+        self.assertEqual(self.post("/orders", {**payload, "items": lines + lines}, "customer").status_code, 409)
+        self.assertEqual(self.post("/orders", {
+            **payload, "items": [{**lines[0], "variant_id": str(uuid4())}],
+        }, "customer").status_code, 409)
+        order = self.post("/orders", payload, "customer")
+        self.assertEqual(order.status_code, 201, order.text)
+        self.assertEqual(order.json()["total"], 28_000_000)
+        self.assertEqual({row["variant_sku"] for row in order.json()["items"]}, {"RAM-8", "RAM-16"})
+        self.assertEqual(self.post("/orders", payload, "customer").json()["id"], order.json()["id"])
+        self.assertEqual(self.get("/cart", "customer").json()["items"], [])
+
+        def stocks():
+            return {v["id"]: v["stock"] for v in self.get(f"/catalog/{self.product}").json()["variants"]}
+
+        self.assertEqual(stocks(), {small: 2, large: 0})
+        self.assertEqual(self.get("/catalog?q=Integration").json()["items"][0]["price"], 8_000_000)
+        cancel = f"/orders/{order.json()['id']}/cancel"
+        self.assertEqual(self.post(cancel, {}, "customer").status_code, 200)
+        self.assertEqual(stocks(), {small: 4, large: 1})
+        path = f"/operations/inventory/{self.product}/stock"
+        self.assertEqual(self.patch(path, {"stock": 1, "variant_id": small}, "staff").status_code, 200)
+        self.assertEqual(stocks(), {small: 1, large: 1})
+        conflict = self.patch(path, {"stock": 4, "variant_id": small, "expected_stock": 3}, "staff")
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(stocks(), {small: 1, large: 1})
+        rows = self.get("/operations/inventory?q=RAM-8", "staff").json()
+        self.assertEqual([(r["variant_id"], r["stock"]) for r in rows], [(small, 1)])
+        sku_path = f"/inventory/{self.product}/variants/{small}"
+        updated = {"name": "8 GB RAM", "price": 7_500_000}
+        self.assertEqual(self.patch(sku_path, updated, "staff").status_code, 403)
+        self.assertEqual(self.patch(sku_path, updated, "admin").json()["price"], updated["price"])
+        self.assertEqual(self.get(f"/catalog/{self.product}").json()["price"], updated["price"])
+        self.assertEqual(self.get(f"/inventory/{self.product}/variants", "staff").status_code, 403)
+        self.assertEqual(len(self.get(f"/inventory/{self.product}/variants", "admin").json()), 2)
+        self.assertEqual(self.get("/wishlist", "customer").json(), [])
+        self.assertEqual(self.post(f"/wishlist/{self.product}", {}, "customer").status_code, 201)
+        self.assertEqual(self.get("/wishlist", "customer").json()[0]["price"], updated["price"])
+        self.assertEqual(self.client.delete(f"/api/shop{sku_path}", headers=self.headers["admin"]).status_code, 204)
+        self.assertEqual(stocks(), {large: 1})
+        self.assertEqual(self.get("/orders", "customer").json()[0]["total"], 28_000_000)
 
     def test_checkout_uses_server_price_and_is_idempotent(self):
         self.payload["items"][0]["price"] = 1
@@ -226,7 +300,10 @@ class ShopIntegrationTests(TestCase):
 
         dashboard = self.get("/operations/dashboard", "staff")
         self.assertEqual(dashboard.status_code, 200)
-        self.assertGreaterEqual(dashboard.json()["fulfilled_revenue"], 10_000_000)
+        self.assertNotIn("fulfilled_revenue", dashboard.json())
+        self.assertNotIn("pipeline_revenue", dashboard.json())
+        self.assertNotIn("top_products", dashboard.json())
+        self.assertGreaterEqual(self.get("/operations/dashboard", "admin").json()["fulfilled_revenue"], 10_000_000)
         audits = self.get("/operations/audit-logs", "admin")
         self.assertEqual(audits.status_code, 200)
         self.assertTrue(len(audits.json()) >= 1)

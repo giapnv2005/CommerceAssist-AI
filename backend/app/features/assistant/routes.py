@@ -12,7 +12,7 @@ from ...models import Product
 from ...routers.auth import require_admin
 from ...routers.deps import get_image_service
 from ..accounts.access import get_optional_user, require_customer
-from ..catalog.repository import catalog, product_data
+from ..catalog.repository import catalog, product_cards
 from .generation import answer_chunks, model_name
 from .models import AssistantSettings, ChatMessage
 from .retrieval import rank_products
@@ -54,8 +54,8 @@ def get_history(user=Depends(require_customer), db=Depends(get_db), images=Depen
     all_ids = {pid for rec in records for pid in (rec.product_ids or [])}
     products_map = {}
     if all_ids:
-        for prod in catalog(db).filter(Product.id.in_(all_ids)).all():
-            products_map[str(prod.id)] = product_data(prod, images)
+        products = catalog(db).filter(Product.id.in_(all_ids)).all()
+        products_map = {str(row["id"]): row for row in product_cards(db, products, images)}
     return [
         {
             "id": str(rec.id),
@@ -138,7 +138,7 @@ def stream_answer(
         history = [{"question": r.question, "answer": r.answer} for r in reversed(recent)]
 
     products = rank_products(data.message, catalog(db).all(), history=history)
-    recommendations = [product_data(p, images) for p in products]
+    recommendations = product_cards(db, products, images)
     use_model = settings.assistant_mode == "ollama" and bool(model_name())
     user_id = user.id if user is not None else None
 

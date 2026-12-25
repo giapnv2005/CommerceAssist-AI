@@ -115,6 +115,20 @@
   flex-shrink: 0;
 }
 
+.main-shell .page-section h1 {
+  text-wrap: balance;
+}
+
+@media (max-width: 768px) {
+  .home-nav {
+    display: none;
+  }
+
+  .site-header .site-search input {
+    font-size: 16px;
+  }
+}
+
 .header-actions a,
 .header-actions button {
   display: inline-flex;
@@ -234,7 +248,7 @@
 
 .main-shell {
   min-block-size: 74dvh;
-  padding-block: 20px 64px;
+  padding-block: 18px 80px;
 }
 
 .chat-launch {
@@ -333,8 +347,20 @@
     width: calc(100% - 24px);
   }
 
-  .header-actions a > span {
-    display: none;
+  .header-actions a > span,
+  .header-actions button > span,
+  .chat-launch span {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .header-actions a,
+  .header-actions button {
+    padding-inline: 9px;
+    min-block-size: 40px;
   }
 
   .footer-grid {
@@ -363,7 +389,42 @@
   .chat-launch {
     inset-inline-end: 14px;
     inset-block-end: 14px;
-    padding: 10px 14px;
+    padding: 13px;
     font-size: 13px;
+  }
+}
+
+@media (max-width: 420px) {
+  .header-actions {
+    gap: 1px;
+  }
+
+  .header-actions a,
+  .header-actions button {
+    padding-inline: 6px;
+  }
+
+  .wordmark {
+    font-size: 18px;
+  }
+}
+
+@media (max-width: 360px) {
+  .header-content .wordmark > span {
+    display: none;
+  }
+}
+
+body:has(.compare-tray) .chat-launch {
+  display: none;
+}
+
+.site-header:has(+ .operations-shell) .header-actions {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 600px) {
+  .main-shell {
+    padding-block-start: 12px;
   }
 }

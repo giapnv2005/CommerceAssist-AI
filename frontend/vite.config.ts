@@ -50,6 +50,7 @@ export default defineConfig({
         target: process.env.VITE_BACKEND_URL || "http://backend:8000",
         changeOrigin: true,
         secure: false,
+        bypass: req => req.headers.accept?.includes("text/html") ? "/index.html" : undefined,
       },
       "/users": {
         target: process.env.VITE_BACKEND_URL || "http://backend:8000",

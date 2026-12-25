@@ -1,4 +1,9 @@
+export { HomePage } from "./HomePage";
 export { Catalog } from "./CatalogPage";
 export { ProductPage } from "./ProductDetailPage";
 export { WishlistPage } from "./WishlistPage";
 export { ComparePage } from "./ComparePage";
+export { MyReviewsPage } from "./MyReviewsPage";
+export { CompareProvider } from "./CompareProvider";
+export { useCompare } from "./compareContext";
+export { CompareTray } from "./components/CompareTray";

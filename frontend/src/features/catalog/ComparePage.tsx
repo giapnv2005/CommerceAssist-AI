@@ -1,58 +1,55 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { Plus, X } from "lucide-react";
 import { useAuth } from "../../shared/auth";
 import { money, ProductImage } from "../../shared/catalog";
 import type { Product } from "../../shared/catalog";
+import { useCompare } from "./compareContext";
 import "./catalog.css";
 
-const COMPARE_KEY = "tech-compare:ids";
+const MAX_SLOTS = 3;
 
 export function ComparePage() {
   const { api } = useAuth();
+  const { items: savedItems, remove, clear } = useCompare();
   const [params, setParams] = useSearchParams();
-  const [items, setItems] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const idsParam = params.get("ids") || (() => {
-    try {
-      const saved: string[] = JSON.parse(localStorage.getItem(COMPARE_KEY) || "[]");
-      return saved.join(",");
-    } catch {
-      return "";
-    }
-  })();
+  const [result, setResult] = useState<{ ids: string; products?: Product[] }>();
+  const [attempt, setAttempt] = useState(0);
+  const idsParam = params.get("ids") || savedItems.map(item => item.id).join(",");
+  const items = result?.ids === idsParam ? result.products ?? [] : [];
 
   useEffect(() => {
+    if (!idsParam) return;
     const abort = new AbortController();
-    if (!idsParam) {
-      Promise.resolve().then(() => {
-        if (!abort.signal.aborted) {
-          setItems([]);
-          setLoading(false);
-        }
-      });
-      return () => abort.abort();
-    }
     api
-      .get("/api/shop/catalog/compare", { params: { ids: idsParam }, signal: abort.signal })
+      .get<Product[]>("/api/shop/catalog/compare", { params: { ids: idsParam }, signal: abort.signal })
       .then(({ data }) => {
-        setItems(data);
-        setLoading(false);
+        if (!abort.signal.aborted) setResult({ ids: idsParam, products: data });
       })
       .catch(() => {
-        if (!abort.signal.aborted) setLoading(false);
+        if (!abort.signal.aborted) setResult({ ids: idsParam });
       });
     return () => abort.abort();
-  }, [api, idsParam]);
+  }, [api, idsParam, attempt]);
 
   const specNames = Array.from(
     new Set(items.flatMap(item => (item.specifications ?? []).map(s => s.name))),
   );
+  const emptySlots = Math.max(0, MAX_SLOTS - items.length);
 
-  function clearCompare() {
-    localStorage.removeItem(COMPARE_KEY);
-    setParams({});
-    setItems([]);
+  function handleRemove(id: string) {
+    remove(id);
+    const next = items.filter(item => item.id !== id);
+    if (next.length > 0) {
+      setParams({ ids: next.map(item => item.id).join(",") }, { replace: true });
+    } else {
+      setParams({}, { replace: true });
+    }
+  }
+
+  function handleClear() {
+    clear();
+    setParams({}, { replace: true });
   }
 
   return (
@@ -60,62 +57,87 @@ export function ComparePage() {
       <div className="section-title">
         <h1>So sánh sản phẩm</h1>
         {items.length > 0 && (
-          <button type="button" className="secondary" onClick={clearCompare}>Xóa danh sách so sánh</button>
+          <button type="button" className="secondary" onClick={handleClear}>
+            Xóa tất cả
+          </button>
         )}
       </div>
-      {loading ? (
+      {idsParam && result?.ids !== idsParam ? (
         <p>Đang tải dữ liệu so sánh…</p>
+      ) : idsParam && !result?.products ? (
+        <div className="panel empty" role="alert">
+          <p>Không tải được dữ liệu so sánh.</p>
+          <button className="secondary" onClick={() => {
+            setResult(undefined);
+            setAttempt(previous => previous + 1);
+          }}>Thử lại</button>
+        </div>
       ) : items.length === 0 ? (
         <div className="panel empty">
-          <p>Chưa chọn sản phẩm nào để so sánh. Hãy bấm “So sánh” ở trang chi tiết 2–3 sản phẩm.</p>
-          <Link className="primary" to="/">Về cửa hàng</Link>
+          <p>{idsParam ? "Sản phẩm đã ngừng bán hoặc không còn hiển thị." : "Chọn từ 2 đến 3 sản phẩm để so sánh giá và thông số."}</p>
+          <Link className="primary" to="/products">Chọn sản phẩm</Link>
         </div>
       ) : (
-        <div className="panel" style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <div className="panel compare-table-wrap">
+          <table className="compare-table">
             <thead>
               <tr>
-                <th style={{ textAlign: "left", padding: "0.75rem" }}>Tiêu chí</th>
+                <th className="compare-label-col">So sánh sản phẩm</th>
                 {items.map(item => (
-                  <th key={item.id} style={{ textAlign: "left", padding: "0.75rem", minWidth: 220 }}>
-                    <ProductImage product={item} />
-                    <div><Link to={`/product/${item.id}`}>{item.title}</Link></div>
+                  <th key={item.id} className="compare-product-col">
+                    <button
+                      type="button"
+                      className="compare-col-remove"
+                      aria-label={`Bỏ ${item.title}`}
+                      onClick={() => handleRemove(item.id)}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                    <div className="compare-col-thumb">
+                      <ProductImage product={item} />
+                    </div>
+                    <Link className="compare-col-title" to={`/product/${item.id}`}>
+                      {item.title}
+                    </Link>
+                    <div className="compare-col-price">{item.has_variants && "Từ "}{money(item.price, item.currency)}</div>
+                    <div className="compare-col-rating">★ {item.rating.toFixed(1)}</div>
+                  </th>
+                ))}
+                {Array.from({ length: emptySlots }).map((_, idx) => (
+                  <th key={`empty-${idx}`} className="compare-product-col compare-add-col">
+                    <Link to="/products" className="compare-add-box">
+                      <span className="compare-slot-plus">
+                        <Plus size={18} aria-hidden="true" />
+                      </span>
+                      <span>Thêm sản phẩm</span>
+                    </Link>
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td style={{ padding: "0.5rem 0.75rem", fontWeight: 600 }}>Giá</td>
+                <td className="compare-label-col">Thương hiệu</td>
+                {items.map(item => <td key={item.id}>{item.brand}</td>)}
+                {Array.from({ length: emptySlots }).map((_, idx) => <td key={`b-${idx}`} />)}
+              </tr>
+              <tr>
+                <td className="compare-label-col">Tình trạng</td>
                 {items.map(item => (
-                  <td key={item.id} style={{ padding: "0.5rem 0.75rem" }}>
-                    <strong>{money(item.price, item.currency)}</strong>
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <td style={{ padding: "0.5rem 0.75rem", fontWeight: 600 }}>Thương hiệu</td>
-                {items.map(item => <td key={item.id} style={{ padding: "0.5rem 0.75rem" }}>{item.brand}</td>)}
-              </tr>
-              <tr>
-                <td style={{ padding: "0.5rem 0.75rem", fontWeight: 600 }}>Đánh giá</td>
-                {items.map(item => <td key={item.id} style={{ padding: "0.5rem 0.75rem" }}>★ {item.rating.toFixed(1)}</td>)}
-              </tr>
-              <tr>
-                <td style={{ padding: "0.5rem 0.75rem", fontWeight: 600 }}>Tình trạng</td>
-                {items.map(item => (
-                  <td key={item.id} style={{ padding: "0.5rem 0.75rem" }}>
+                  <td key={item.id}>
                     {item.can_order ? `Còn ${item.stock}` : "Tham khảo / Hết hàng"}
                   </td>
                 ))}
+                {Array.from({ length: emptySlots }).map((_, idx) => <td key={`s-${idx}`} />)}
               </tr>
               {specNames.map(name => (
                 <tr key={name}>
-                  <td style={{ padding: "0.5rem 0.75rem", fontWeight: 600 }}>{name}</td>
+                  <td className="compare-label-col">{name}</td>
                   {items.map(item => {
                     const found = item.specifications?.find(s => s.name === name);
-                    return <td key={item.id} style={{ padding: "0.5rem 0.75rem" }}>{found?.value ?? "—"}</td>;
+                    return <td key={item.id}>{found?.value ?? "—"}</td>;
                   })}
+                  {Array.from({ length: emptySlots }).map((_, idx) => <td key={`sp-${idx}`} />)}
                 </tr>
               ))}
             </tbody>

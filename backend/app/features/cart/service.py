@@ -1,14 +1,16 @@
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from ...models import Cart, CartProduct, Product, User
+from ...models import Cart, CartProduct, User
 from ...models.cart import CartStatus
+from ..catalog.inventory import load_inventory
 from ..catalog.repository import product_data
 
 MAX_QTY_PER_ITEM = 20
 
 
 def get_or_create_active_cart(db: Session, user: User) -> Cart:
+    db.query(User).filter(User.id == user.id).with_for_update().one()
     cart = db.query(Cart).filter(Cart.user_id == user.id, Cart.status == CartStatus.active).first()
     if cart is None:
         cart = Cart(user_id=user.id, status=CartStatus.active)
@@ -23,89 +25,75 @@ def serialize_cart(db: Session, user: User, image_service):
         return {"items": [], "subtotal": 0}
     lines = (
         db.query(CartProduct)
-        .join(Product, CartProduct.product_id == Product.id)
         .filter(CartProduct.cart_id == cart.id)
         .order_by(CartProduct.created_at.asc())
         .all()
     )
+    inventory = load_inventory(db, {line.product_id for line in lines})
     items = []
     subtotal = 0
-    changed = False
     for line in lines:
-        product = line.product
-        if not product or not product.brand or not product.is_active or product.price <= 0 or product.stock <= 0:
+        item = inventory.get((line.product_id, line.variant_id))
+        if not item or item.price <= 0 or item.stock <= 0:
             db.delete(line)
-            changed = True
             continue
-        capped = min(line.quantity, product.stock, MAX_QTY_PER_ITEM)
-        if capped != line.quantity:
-            line.quantity = capped
-            changed = True
-        if line.unit_price != product.price:
-            line.unit_price = product.price
-            changed = True
-        data = product_data(product, image_service)
+        line.quantity = min(line.quantity, item.stock, MAX_QTY_PER_ITEM)
+        line.unit_price = item.price
+        data = product_data(line.product, image_service)
+        if line.variant_id:
+            data.update(
+                variant_id=item.id, variant_name=item.name, variant_sku=item.sku,
+                price=int(item.price), sale_price=int(item.price), stock=item.stock,
+                currency="VND", can_order=True,
+            )
         items.append({"product": data, "quantity": line.quantity})
-        subtotal += int(product.price) * line.quantity
-    if changed:
+        subtotal += int(item.price) * line.quantity
+    if db.dirty or db.deleted:
         db.commit()
     return {"items": items, "subtotal": subtotal}
 
 
-def set_item_quantity(db: Session, user: User, product_id, quantity: int, image_service):
+def set_item_quantity(db, user, product_id, quantity, image_service, variant_id=None):
     cart = get_or_create_active_cart(db, user)
-    existing = (
-        db.query(CartProduct)
-        .filter(CartProduct.cart_id == cart.id, CartProduct.product_id == product_id)
-        .first()
-    )
-    if quantity <= 0:
-        if existing:
-            db.delete(existing)
-            db.commit()
-        return serialize_cart(db, user, image_service)
-    product = db.get(Product, product_id)
-    if product is None or not product.brand or not product.is_active or product.price <= 0:
-        raise HTTPException(404, "Sản phẩm không còn mở bán")
-    if product.stock <= 0:
-        raise HTTPException(409, "Sản phẩm đã hết hàng")
-    final_qty = min(quantity, product.stock, MAX_QTY_PER_ITEM)
-    if existing:
-        existing.quantity = final_qty
-        existing.unit_price = product.price
+    line = db.query(CartProduct).filter_by(
+        cart_id=cart.id, product_id=product_id, variant_id=variant_id
+    ).first()
+    if quantity == 0:
+        if line:
+            db.delete(line)
     else:
-        db.add(CartProduct(cart_id=cart.id, product_id=product.id, quantity=final_qty, unit_price=product.price))
+        item = load_inventory(db, {product_id}).get((product_id, variant_id))
+        if not item or item.price <= 0 or item.stock <= 0:
+            raise HTTPException(409, "Sản phẩm hoặc phiên bản đã hết hàng hoặc ngừng bán")
+        if not line:
+            line = CartProduct(cart_id=cart.id, product_id=product_id, variant_id=variant_id)
+            db.add(line)
+        line.quantity = min(quantity, item.stock, MAX_QTY_PER_ITEM)
+        line.unit_price = item.price
     db.commit()
     return serialize_cart(db, user, image_service)
 
 
-def merge_guest_items(db: Session, user: User, incoming: list[tuple], image_service):
-    if not incoming:
-        return serialize_cart(db, user, image_service)
+def merge_guest_items(db, user, incoming, image_service):
     cart = get_or_create_active_cart(db, user)
-    existing_map = {
-        line.product_id: line
-        for line in db.query(CartProduct).filter(CartProduct.cart_id == cart.id).all()
+    existing = {
+        (line.product_id, line.variant_id): line
+        for line in db.query(CartProduct).filter_by(cart_id=cart.id).all()
     }
-    product_ids = [pid for pid, _ in incoming]
-    products = {
-        p.id: p
-        for p in db.query(Product).filter(Product.id.in_(product_ids)).all()
-        if p.brand and p.is_active and p.price > 0 and p.stock > 0
-    }
-    for pid, qty in incoming:
-        product = products.get(pid)
-        if not product or qty <= 0:
+    inventory = load_inventory(db, {row.id for row in incoming})
+    for row in incoming:
+        key = (row.id, row.variant_id)
+        item = inventory.get(key)
+        if not item or item.price <= 0 or item.stock <= 0:
             continue
-        existing = existing_map.get(pid)
-        target = min((existing.quantity if existing else 0) + qty, product.stock, MAX_QTY_PER_ITEM)
-        if existing:
-            existing.quantity = target
-            existing.unit_price = product.price
-        else:
-            line = CartProduct(cart_id=cart.id, product_id=pid, quantity=target, unit_price=product.price)
-            db.add(line)
-            existing_map[pid] = line
+        if key not in existing:
+            existing[key] = CartProduct(
+                cart_id=cart.id, product_id=row.id, variant_id=row.variant_id, quantity=0
+            )
+            db.add(existing[key])
+        line = existing[key]
+        line.quantity = min(line.quantity + row.quantity, item.stock, MAX_QTY_PER_ITEM)
+        line.unit_price = item.price
     db.commit()
     return serialize_cart(db, user, image_service)
 

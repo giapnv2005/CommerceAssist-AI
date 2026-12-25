@@ -27,6 +27,8 @@ router = APIRouter(tags=["shop orders"])
 
 class Line(BaseModel):
     id: UUID
+    variant_id: UUID | None = None
+    expected_price: int | None = Field(default=None, gt=0)
     quantity: int = Field(ge=1, le=20)
 
 

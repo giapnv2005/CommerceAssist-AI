@@ -2,14 +2,15 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useAuth } from "../../shared/auth";
 import type { Product } from "../../shared/catalog";
-import { BasketContext } from "./basketContext";
+import { BasketContext, basketItem } from "./basketContext";
 import type { BasketLine } from "./basketContext";
 
 const GUEST_KEY = "tech-basket:guest";
 
 function readGuest(): BasketLine[] {
   try {
-    return JSON.parse(localStorage.getItem(GUEST_KEY) || "[]");
+    const items = JSON.parse(localStorage.getItem(GUEST_KEY) || "[]");
+    return Array.isArray(items) ? items.filter(line => line?.product?.id && line.quantity > 0) : [];
   } catch {
     return [];
   }
@@ -20,29 +21,30 @@ export function BasketProvider({ account, children }: { account: string; childre
   const isCustomer = user?.role === "customer";
   const [lines, setLines] = useState<BasketLine[]>(() => (isCustomer ? [] : readGuest()));
 
+  const [syncing, setSyncing] = useState(isCustomer);
+  const [syncError, setSyncError] = useState("");
+
   useEffect(() => {
     if (!isCustomer) return;
     const abort = new AbortController();
     const guestItems = readGuest();
-    const sync = guestItems.length
-      ? api.post(
-          "/api/shop/cart/merge",
-          { items: guestItems.map(line => ({ id: line.product.id, quantity: line.quantity })) },
-          { signal: abort.signal },
-        )
-      : api.get("/api/shop/cart", { signal: abort.signal });
+    async function sync() {
+      await Promise.resolve();
+      if (abort.signal.aborted) return;
+      const { data } = guestItems.length
+        ? await api.post("/api/shop/cart/merge", { items: guestItems.map(basketItem) }, { signal: abort.signal })
+        : await api.get("/api/shop/cart", { signal: abort.signal });
+      if (abort.signal.aborted) return;
+      if (guestItems.length) localStorage.removeItem(GUEST_KEY);
+      setLines(data.items);
+    }
 
-    sync
-      .then(({ data }) => {
-        if (guestItems.length) {
-          localStorage.removeItem(GUEST_KEY);
-        }
-        setLines(data.items ?? []);
-      })
+    sync()
       .catch(() => {
-        if (!abort.signal.aborted && guestItems.length) {
-          setLines(guestItems);
-        }
+        if (!abort.signal.aborted) setSyncError("Không đồng bộ được giỏ hàng. Vui lòng tải lại trang.");
+      })
+      .finally(() => {
+        if (!abort.signal.aborted) setSyncing(false);
       });
     return () => abort.abort();
   }, [account, api, isCustomer]);
@@ -53,51 +55,50 @@ export function BasketProvider({ account, children }: { account: string; childre
   }
 
   function add(product: Product) {
-    const row = lines.find(line => line.product.id === product.id);
-    const nextQty = (row?.quantity ?? 0) + 1;
-    if (nextQty > Math.min(product.stock, 20)) return false;
-    const optimistic = row
-      ? lines.map(line => (line === row ? { product, quantity: nextQty } : line))
-      : [...lines, { product, quantity: 1 }];
-    if (!isCustomer) {
-      saveGuest(optimistic);
-      return true;
-    }
-    setLines(optimistic);
-    api
-      .put(`/api/shop/cart/items/${product.id}`, { quantity: nextQty })
-      .then(({ data }) => setLines(data.items ?? []))
-      .catch(() => void 0);
+    if (syncing || !product.can_order || (product.has_variants && !product.variant_id)) return false;
+    const row = lines.find(line => line.product.id === product.id && line.product.variant_id === product.variant_id);
+    const quantity = (row?.quantity ?? 0) + 1;
+    if (quantity > Math.min(product.stock, 20) || (!row && lines.length >= 50)) return false;
+    change(product, quantity);
     return true;
   }
 
-  function change(id: string, quantity: number) {
-    const optimistic = lines
-      .map(line => (line.product.id === id ? { ...line, quantity } : line))
-      .filter(line => line.quantity > 0);
+  function change(product: Product, quantity: number) {
+    if (syncing) return;
+    const row = lines.find(line => line.product.id === product.id && line.product.variant_id === product.variant_id);
+    const next = row
+      ? lines.map(line => line === row ? { product, quantity } : line).filter(line => line.quantity > 0)
+      : [...lines, { product, quantity }];
     if (!isCustomer) {
-      saveGuest(optimistic);
+      saveGuest(next);
       return;
     }
-    setLines(optimistic);
-    const req =
-      quantity > 0
-        ? api.put(`/api/shop/cart/items/${id}`, { quantity })
-        : api.delete(`/api/shop/cart/items/${id}`);
-    req.then(({ data }) => setLines(data.items ?? [])).catch(() => void 0);
+    setSyncError("");
+    setSyncing(true);
+    setLines(next);
+    api.put(`/api/shop/cart/items/${product.id}`, { quantity, variant_id: product.variant_id })
+      .then(({ data }: { data: { items: BasketLine[] } }) => {
+        setLines(data.items);
+        const updated = data.items.find(line =>
+          line.product.id === product.id && line.product.variant_id === product.variant_id
+        );
+        if (quantity > 0 && updated?.quantity !== quantity) {
+          setSyncError("Tồn kho vừa thay đổi. Kiểm tra lại số lượng trong giỏ hàng.");
+        }
+      })
+      .catch(() => {
+        setLines(lines);
+        setSyncError("Không lưu được thay đổi. Kiểm tra tồn kho rồi thử lại.");
+      })
+      .finally(() => setSyncing(false));
   }
 
   function clear() {
-    if (!isCustomer) {
-      saveGuest([]);
-      return;
-    }
     setLines([]);
-    api.delete("/api/shop/cart").catch(() => void 0);
   }
 
   return (
-    <BasketContext.Provider value={{ lines, add, change, clear }}>
+    <BasketContext.Provider value={{ lines, add, change, clear, syncing, syncError }}>
       {children}
     </BasketContext.Provider>
   );

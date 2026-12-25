@@ -6,6 +6,7 @@ import { errorMessage } from "../../shared/api/errors";
 import { useAuth } from "../../shared/auth";
 import { money, ProductImage } from "../../shared/catalog";
 import type { Product, ProductVariant } from "../../shared/catalog";
+import { useCompare } from "./compareContext";
 import "./catalog.css";
 
 type Review = {
@@ -13,32 +14,26 @@ type Review = {
   username: string;
   rating: number;
   comment: string;
+  reply_content?: string | null;
+  replied_by?: string | null;
+  replied_at?: string | null;
   verified_purchase: boolean;
   created_at: string;
 };
 
-const COMPARE_KEY = "tech-compare:ids";
-
-function readCompareIds(): string[] {
-  try {
-    return JSON.parse(localStorage.getItem(COMPARE_KEY) || "[]");
-  } catch {
-    return [];
-  }
-}
-
 export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) => boolean }) {
   const { id } = useParams();
   const { api, user } = useAuth();
+  const { has: isInCompare, toggle: toggleCompareItem } = useCompare();
   const [state, setState] = useState<{ id?: string; product?: Product; error?: boolean }>({});
   const [feedback, setFeedback] = useState<{ id: string; added: boolean }>();
   const [activeImage, setActiveImage] = useState<string>("");
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
+  const [starFilter, setStarFilter] = useState<number>(0);
   const [reviewNotice, setReviewNotice] = useState("");
   const [reviewBusy, setReviewBusy] = useState(false);
   const [savedWish, setSavedWish] = useState(false);
-  const [compareIds, setCompareIds] = useState<string[]>(() => readCompareIds());
 
   useEffect(() => {
     const abort = new AbortController();
@@ -47,7 +42,7 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
       .then(({ data }: { data: Product }) => {
         setState({ id, product: data });
         setActiveImage(data.gallery?.[0]?.url || data.image || "");
-        setSelectedVariant(data.variants?.[0] ?? null);
+        setSelectedVariant(data.variants?.find(v => v.stock > 0) ?? data.variants?.[0] ?? null);
       })
       .catch(() => {
         if (!abort.signal.aborted) setState({ id, error: true });
@@ -103,14 +98,15 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
   }
 
   const { product } = state;
-  const displayPrice = selectedVariant ? selectedVariant.price : product.price;
-  const displayStock = selectedVariant ? selectedVariant.stock : product.stock;
-  const stockBadgeClass = product.can_order
+  const displayPrice = selectedVariant?.price ?? product.price;
+  const displayStock = selectedVariant?.stock ?? product.stock;
+  const canOrder = selectedVariant ? displayStock > 0 && displayPrice > 0 : product.can_order;
+  const stockBadgeClass = canOrder
     ? "badge-instock"
     : product.sale_price
       ? "badge-out"
       : "badge-ref";
-  const inCompare = compareIds.includes(product.id);
+  const inCompare = isInCompare(product.id);
 
   async function toggleWishlist() {
     if (user?.role !== "customer") return;
@@ -124,11 +120,7 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
   }
 
   function toggleCompare() {
-    const next = inCompare
-      ? compareIds.filter(item => item !== product.id)
-      : [...compareIds.slice(-2), product.id];
-    localStorage.setItem(COMPARE_KEY, JSON.stringify(next));
-    setCompareIds(next);
+    toggleCompareItem(product);
   }
 
   async function submitReview(event: FormEvent<HTMLFormElement>) {
@@ -155,7 +147,7 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
   return (
     <section className="page-section">
       <nav className="breadcrumb-bar" aria-label="Đường dẫn">
-        <Link className="back-link" to={`/?category=${encodeURIComponent(product.category)}`}>
+        <Link className="back-link" to={`/products?category=${encodeURIComponent(product.category)}`}>
           ← {product.category}
         </Link>
         <span aria-hidden="true">/</span>
@@ -195,7 +187,7 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
               </>
             )}
             <span className={`badge-pill ${stockBadgeClass}`}>
-              {product.can_order
+              {canOrder
                 ? `Còn ${displayStock} sản phẩm`
                 : product.sale_price
                   ? "Hết hàng"
@@ -210,8 +202,8 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
               <span className="rating-star">★ {product.rating.toFixed(1)}</span>
             )}
             <span>
-              {product.can_order
-                ? `Sẵn sàng giao hàng (${displayStock} sản phẩm)`
+              {canOrder
+                ? "Sẵn sàng giao hàng"
                 : product.sale_price
                   ? "Tạm hết hàng"
                   : "Sản phẩm tham khảo · Chưa mở bán"}
@@ -220,16 +212,21 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
 
           {product.variants && product.variants.length > 0 && (
             <div className="form-stack" style={{ marginBottom: "0.75rem" }}>
-              <strong>Phiên bản / Cấu hình:</strong>
+              <strong>Phiên bản</strong>
               <div className="button-row" style={{ flexWrap: "wrap" }}>
                 {product.variants.map(variant => (
                   <button
                     key={variant.id}
                     type="button"
                     className={selectedVariant?.id === variant.id ? "primary" : "secondary"}
-                    onClick={() => setSelectedVariant(variant)}
+                    aria-pressed={selectedVariant?.id === variant.id}
+                    title={`SKU ${variant.sku} · Tồn ${variant.stock}`}
+                    onClick={() => {
+                      setSelectedVariant(variant);
+                      setFeedback(undefined);
+                    }}
                   >
-                    {variant.name} · {money(variant.price)}
+                    {variant.name} · {money(variant.price)}{variant.stock === 0 && " · Hết hàng"}
                   </button>
                 ))}
               </div>
@@ -246,16 +243,29 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
           </div>
 
           <div className="detail-cta-row">
-            {(user?.role === "customer" || !user) && product.can_order && (
+            {(user?.role === "customer" || !user) && canOrder && (
               <button
                 type="button"
                 className="primary"
-                onClick={() => setFeedback({ id: product.id, added: onAddToCart(product) })}
+                onClick={() => {
+                  const selection = selectedVariant ? {
+                    ...product,
+                    variant_id: selectedVariant.id,
+                    variant_name: selectedVariant.name,
+                    variant_sku: selectedVariant.sku,
+                    price: displayPrice,
+                    currency: "VND" as const,
+                    stock: displayStock,
+                    sale_price: displayPrice,
+                    can_order: canOrder,
+                  } : product;
+                  setFeedback({ id: product.id, added: onAddToCart(selection) });
+                }}
               >
                 Thêm vào giỏ
               </button>
             )}
-            {!user && product.can_order && (
+            {!user && canOrder && (
               <Link
                 className="secondary"
                 state={{ from: { pathname: `/product/${product.id}` } }}
@@ -272,13 +282,8 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
             )}
             <button type="button" className="secondary" onClick={toggleCompare}>
               <Scale size={16} aria-hidden="true" />{" "}
-              {inCompare ? "Bỏ so sánh" : "So sánh"}
+              {inCompare ? "Đã thêm so sánh" : "So sánh"}
             </button>
-            {compareIds.length >= 2 && (
-              <Link className="secondary" to={`/compare?ids=${compareIds.join(",")}`}>
-                Xem so sánh ({compareIds.length})
-              </Link>
-            )}
           </div>
 
           {feedback?.id === product.id && (
@@ -302,7 +307,10 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
             )}
             <li>
               <CheckCircle2 size={17} aria-hidden="true" />
-              <span>Danh mục: {product.category} · Thương hiệu: {product.brand}.</span>
+              <span>
+                Bảo hành chính hãng · Đổi trả 1 đổi 1 —{" "}
+                <Link to="/policies?tab=warranty">Xem chính sách</Link>
+              </span>
             </li>
           </ul>
 
@@ -338,7 +346,67 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
       )}
 
       <section className="specification-panel panel">
-        <h2>Đánh giá từ người mua ({reviews.length})</h2>
+        <div className="section-title">
+          <h2>Đánh giá từ người mua ({reviews.length})</h2>
+          {user?.role === "customer" && <Link to="/reviews">Đánh giá của tôi</Link>}
+        </div>
+
+        {reviews.length > 0 && (
+          <div className="review-summary">
+            <div className="review-score-box">
+              <strong>
+                {(reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)}
+              </strong>
+              <span>★ trên 5 ({reviews.length} đánh giá)</span>
+            </div>
+            <div className="review-bars">
+              {[5, 4, 3, 2, 1].map(star => {
+                const count = reviews.filter(r => r.rating === star).length;
+                const pct = Math.round((count / reviews.length) * 100);
+                return (
+                  <button
+                    key={star}
+                    type="button"
+                    className={`review-bar-row ${starFilter === star ? "active" : ""}`}
+                    onClick={() => setStarFilter(prev => (prev === star ? 0 : star))}
+                  >
+                    <span>{star} ★</span>
+                    <span className="review-bar-track">
+                      <span className="review-bar-fill" style={{ width: `${pct}%` }} />
+                    </span>
+                    <span>{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {reviews.length > 0 && (
+          <div className="button-row" style={{ marginBottom: "1rem", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className={starFilter === 0 ? "primary" : "secondary"}
+              onClick={() => setStarFilter(0)}
+            >
+              Tất cả ({reviews.length})
+            </button>
+            {[5, 4, 3, 2, 1].map(star => {
+              const count = reviews.filter(r => r.rating === star).length;
+              return (
+                <button
+                  key={star}
+                  type="button"
+                  className={starFilter === star ? "primary" : "secondary"}
+                  onClick={() => setStarFilter(star)}
+                >
+                  {star} ★ ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {user?.role === "customer" && (
           <form className="form-stack" style={{ marginBottom: "1rem" }} onSubmit={submitReview}>
             <label>
@@ -363,16 +431,24 @@ export function ProductPage({ onAddToCart }: { onAddToCart: (product: Product) =
           <p>Chưa có đánh giá nào cho sản phẩm này.</p>
         ) : (
           <div className="record-list">
-            {reviews.map(review => (
-              <article className="panel record" key={review.id}>
-                <div className="section-title">
-                  <strong>{review.username} · ★ {review.rating}/5</strong>
-                  <span className="status">Đã mua hàng</span>
-                </div>
-                <small>{new Date(review.created_at).toLocaleDateString("vi-VN")}</small>
-                <p>{review.comment}</p>
-              </article>
-            ))}
+            {reviews
+              .filter(r => starFilter === 0 || r.rating === starFilter)
+              .map(review => (
+                <article className="panel record" key={review.id}>
+                  <div className="section-title">
+                    <strong>{review.username} · ★ {review.rating}/5</strong>
+                    <span className="status">Đã mua hàng</span>
+                  </div>
+                  <small>{new Date(review.created_at).toLocaleDateString("vi-VN")}</small>
+                  <p>{review.comment}</p>
+                  {review.reply_content && (
+                    <div className="review-reply-box">
+                      <strong>Phản hồi từ TechNova{review.replied_by ? ` (${review.replied_by})` : ""}:</strong>
+                      <p>{review.reply_content}</p>
+                    </div>
+                  )}
+                </article>
+              ))}
           </div>
         )}
       </section>

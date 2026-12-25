@@ -6,9 +6,10 @@ import os
 
 from fastapi import HTTPException
 
-from ...models import Cart, CartProduct, Order, OrderProduct, Product, User
+from ...models import Cart, CartProduct, Order, OrderProduct, User
 from ...models.cart import CartStatus
 from ...models.order import OrderStatus
+from ..catalog.inventory import load_inventory
 from .models import Voucher
 
 FREE_SHIPPING_THRESHOLD = Decimal("5000000")
@@ -86,6 +87,9 @@ def order_data(order):
             {
                 "product_id": line.product_id,
                 "title": line.product.title,
+                "variant_id": line.variant_id,
+                "variant_name": line.variant_name,
+                "variant_sku": line.variant_sku,
                 "quantity": line.quantity,
                 "price": int(line.unit_price),
             }
@@ -114,24 +118,34 @@ def checkout(db, user, data):
     )
     quantities = {}
     for item in data.items:
-        quantities[item.id] = quantities.get(item.id, 0) + item.quantity
-        if quantities[item.id] > 20:
+        key = (item.id, item.variant_id)
+        quantities[key] = quantities.get(key, 0) + item.quantity
+        if quantities[key] > 20:
             raise HTTPException(422, "Tối đa 20 sản phẩm mỗi mã")
 
-    products = db.query(Product).filter(Product.id.in_(quantities)).order_by(Product.id).with_for_update().all()
-    if len(products) != len(quantities):
-        raise HTTPException(409, "Có sản phẩm không còn bán")
-
+    inventory = load_inventory(db, {pid for pid, _ in quantities}, lock=True)
+    for requested in data.items:
+        item = inventory.get((requested.id, requested.variant_id))
+        if item and requested.expected_price is not None and requested.expected_price != item.price:
+            raise HTTPException(409, "Giá sản phẩm đã thay đổi. Mở lại giỏ hàng để kiểm tra giá mới.")
     subtotal = Decimal("0")
-    for product in products:
-        quantity = quantities[product.id]
-        if not product.brand or not product.is_active or product.price <= 0 or product.stock < quantity:
-            raise HTTPException(409, f"{product.title} không đủ tồn kho")
-        product.stock -= quantity
-        line_subtotal = Decimal(product.price) * quantity
+    for (product_id, variant_id), quantity in quantities.items():
+        item = inventory.get((product_id, variant_id))
+        if item is None or item.price <= 0 or item.stock < quantity:
+            raise HTTPException(409, "Sản phẩm hoặc phiên bản không còn bán hoặc không đủ tồn kho")
+        item.stock -= quantity
+        line_subtotal = Decimal(item.price) * quantity
         subtotal += line_subtotal
         order.order_products.append(
-            OrderProduct(product=product, quantity=quantity, unit_price=product.price, subtotal=line_subtotal)
+            OrderProduct(
+                product_id=product_id,
+                variant_id=variant_id,
+                variant_name=item.name if variant_id else None,
+                variant_sku=item.sku if variant_id else None,
+                quantity=quantity,
+                unit_price=item.price,
+                subtotal=line_subtotal,
+            )
         )
 
     voucher, discount = evaluate_voucher(db, getattr(data, "voucher_code", None), subtotal, lock=True)
@@ -157,12 +171,10 @@ def checkout(db, user, data):
 
 
 def _restore_stock(db, order):
-    quantities = {line.product_id: line.quantity for line in order.order_products}
-    if not quantities:
-        return
-    products = db.query(Product).filter(Product.id.in_(quantities)).order_by(Product.id).with_for_update().all()
-    for product in products:
-        product.stock += quantities[product.id]
+    lines = order.order_products
+    inventory = load_inventory(db, {line.product_id for line in lines}, lock=True, restoring=True)
+    for line in lines:
+        inventory[line.product_id, line.variant_id].stock += line.quantity
 
 
 def change_status(db, order, target, allowed, tracking_code: str | None = None):

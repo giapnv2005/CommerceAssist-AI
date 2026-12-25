@@ -161,7 +161,10 @@ export function Assistant({ onAddToCart }: { onAddToCart?: (product: Product) =>
                       {!product.can_order && " · Tham khảo"}
                     </Link>
                   </div>
-                  {product.can_order && onAddToCart && (
+                  {product.has_variants && (
+                    <Link className="secondary" to={`/product/${product.id}`}>Chọn phiên bản</Link>
+                  )}
+                  {product.can_order && !product.has_variants && onAddToCart && (
                     <button
                       type="button"
                       className="secondary"

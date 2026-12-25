@@ -16,6 +16,12 @@ export type ProductGalleryItem = {
 
 export type Product = {
   id: string;
+  has_variants?: boolean;
+  variant_price?: number;
+  variant_stock?: number;
+  variant_id?: string;
+  variant_name?: string;
+  variant_sku?: string;
   title: string;
   category: string;
   brand: string;

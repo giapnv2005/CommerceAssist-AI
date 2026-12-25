@@ -17,7 +17,7 @@ from ...schemas.products import Category
 from ..accounts.access import require_customer
 from ..backoffice.service import record_audit
 from .models import ProductImage, ProductReview, ProductVariant, Wishlist
-from .repository import catalog, product_data, search_term, vnd_price
+from .repository import catalog, product_cards, product_data, search_term, sku_totals, vnd_price
 
 router = APIRouter(tags=["shop catalog"])
 
@@ -39,11 +39,14 @@ class ProductInput(BaseModel):
         return self
 
 
-class VariantInput(BaseModel):
-    sku: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
+class VariantEdit(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
-    attributes: dict[str, str] = Field(default_factory=dict)
     price: int = Field(ge=1, le=999_999_999)
+
+
+class VariantInput(VariantEdit):
+    sku: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
+    attributes: dict[str, str] = Field(default_factory=dict)
     stock: int = Field(ge=0, le=100_000)
 
 
@@ -65,12 +68,15 @@ def _variant_data(v: ProductVariant):
 
 
 def _detail_payload(db, product: Product, images):
-    payload = product_data(product, images)
     variants = (
         db.query(ProductVariant)
         .filter(ProductVariant.product_id == product.id, ProductVariant.is_active.is_(True))
         .order_by(ProductVariant.price.asc())
         .all()
+    )
+    selected = next((v for v in variants if v.stock > 0), variants[0] if variants else None)
+    payload = product_data(
+        product, images, selected.price if selected else None, sum(v.stock for v in variants)
     )
     extra_images = (
         db.query(ProductImage)
@@ -117,6 +123,7 @@ def list_catalog(
         query = query.filter(Product.category == category)
     if brand:
         query = query.filter(Product.brand == brand)
+    query = query.outerjoin(sku_totals, sku_totals.c.product_id == Product.id)
     if min_price > 0:
         query = query.filter(vnd_price >= min_price)
     if max_price is not None:
@@ -131,8 +138,9 @@ def list_catalog(
     return {
         "total": query.count(),
         "items": [
-            product_data(p, images)
-            for p in query.order_by(*ordering[sort], Product.id).offset((page - 1) * size).limit(size)
+            product_data(p, images, price, stock)
+            for p, price, stock in query.add_columns(sku_totals.c.price, sku_totals.c.stock)
+            .order_by(*ordering[sort], Product.id).offset((page - 1) * size).limit(size)
         ],
         "brands": [name for name, in brand_scope.with_entities(Product.brand).distinct().order_by(Product.brand)],
     }
@@ -176,6 +184,9 @@ def list_reviews(product_id: UUID, db=Depends(get_db)):
             "username": username,
             "rating": review.rating,
             "comment": review.comment,
+            "reply_content": review.reply_content,
+            "replied_by": review.replied_by,
+            "replied_at": review.replied_at,
             "verified_purchase": True,
             "created_at": review.created_at,
         }
@@ -221,6 +232,41 @@ def create_review(product_id: UUID, data: ReviewInput, user=Depends(require_cust
     }
 
 
+@router.get("/reviews/me")
+def get_my_reviews(user=Depends(require_customer), db=Depends(get_db), images=Depends(get_image_service)):
+    submitted_rows = (
+        db.query(ProductReview, Product)
+        .join(Product, Product.id == ProductReview.product_id)
+        .filter(ProductReview.user_id == user.id)
+        .order_by(ProductReview.created_at.desc())
+        .all()
+    )
+    reviewed_ids = {review.product_id for review, _ in submitted_rows}
+    purchased_products = (
+        db.query(Product)
+        .join(OrderProduct, OrderProduct.product_id == Product.id)
+        .join(Order, Order.id == OrderProduct.order_id)
+        .filter(Order.user_id == user.id, Order.status == OrderStatus.fulfilled)
+        .distinct()
+        .all()
+    )
+    pending = [product_data(p, images) for p in purchased_products if p.id not in reviewed_ids]
+    submitted = [
+        {
+            "id": str(review.id),
+            "product_id": str(product.id),
+            "product_title": product.title,
+            "product_brand": product.brand,
+            "product_image": product_data(product, images)["image"],
+            "rating": review.rating,
+            "comment": review.comment,
+            "created_at": review.created_at,
+        }
+        for review, product in submitted_rows
+    ]
+    return {"pending": pending, "submitted": submitted}
+
+
 @router.get("/wishlist")
 def get_wishlist(user=Depends(require_customer), db=Depends(get_db), images=Depends(get_image_service)):
     products = (
@@ -230,7 +276,7 @@ def get_wishlist(user=Depends(require_customer), db=Depends(get_db), images=Depe
         .order_by(Wishlist.created_at.desc())
         .all()
     )
-    return [product_data(p, images) for p in products]
+    return product_cards(db, products, images)
 
 
 @router.post("/wishlist/{product_id}", status_code=201)
@@ -273,7 +319,17 @@ def inventory(
     query = query.order_by(Product.title)
     if page is not None:
         query = query.offset((page - 1) * size).limit(size)
-    return [product_data(p, images) for p in query.all()]
+    products = query.all()
+    totals = db.query(sku_totals).filter(sku_totals.c.product_id.in_([p.id for p in products]))
+    summaries = {row.product_id: row for row in totals} if products else {}
+    result = []
+    for product in products:
+        data = product_data(product, images)
+        sku = summaries.get(product.id)
+        if sku:
+            data.update(has_variants=True, variant_price=int(sku.price), variant_stock=sku.stock)
+        result.append(data)
+    return result
 
 
 @router.post("/inventory", status_code=201)
@@ -338,9 +394,34 @@ async def add_gallery_image(
     return {"id": str(entry.id), "url": images.get_image_url(entry.img_key), "alt_text": entry.alt_text}
 
 
+@router.get("/inventory/{product_id}/variants", dependencies=[Depends(require_admin)])
+def inventory_variants(product_id: UUID, db=Depends(get_db)):
+    rows = db.query(ProductVariant).filter_by(product_id=product_id, is_active=True).order_by(
+        ProductVariant.price, ProductVariant.sku
+    )
+    return [_variant_data(row) for row in rows]
+
+
+@router.patch("/inventory/{product_id}/variants/{variant_id}")
+def update_variant(product_id: UUID, variant_id: UUID, data: VariantEdit, admin=Depends(require_admin), db=Depends(get_db)):
+    variant = db.query(ProductVariant).filter_by(
+        product_id=product_id, id=variant_id, is_active=True
+    ).with_for_update().first()
+    if variant is None:
+        raise HTTPException(404, "Không tìm thấy phiên bản")
+    previous = {"name": variant.name, "price": int(variant.price)}
+    variant.name = data.name
+    variant.price = data.price
+    record_audit(db, admin, "variant.update", "product", product_id, {
+        "sku": variant.sku, "previous": previous, "name": data.name, "price": data.price,
+    })
+    db.commit()
+    return _variant_data(variant)
+
+
 @router.post("/inventory/{product_id}/variants", status_code=201)
 def create_variant(product_id: UUID, data: VariantInput, admin=Depends(require_admin), db=Depends(get_db)):
-    product = db.get(Product, product_id)
+    product = db.get(Product, product_id, with_for_update=True)
     if product is None or not product.brand:
         raise HTTPException(404, "Không tìm thấy sản phẩm")
     variant = ProductVariant(product_id=product_id, **data.model_dump())
@@ -357,9 +438,12 @@ def create_variant(product_id: UUID, data: VariantInput, admin=Depends(require_a
 
 @router.delete("/inventory/{product_id}/variants/{variant_id}", status_code=204)
 def delete_variant(product_id: UUID, variant_id: UUID, admin=Depends(require_admin), db=Depends(get_db)):
-    variant = db.query(ProductVariant).filter(ProductVariant.id == variant_id, ProductVariant.product_id == product_id).first()
+    db.get(Product, product_id, with_for_update=True)
+    variant = db.query(ProductVariant).filter_by(
+        id=variant_id, product_id=product_id, is_active=True
+    ).with_for_update().first()
     if variant is None:
         raise HTTPException(404, "Không tìm thấy biến thể")
     record_audit(db, admin, "variant.delete", "product", product_id, {"sku": variant.sku})
-    db.delete(variant)
+    variant.is_active = False
     db.commit()

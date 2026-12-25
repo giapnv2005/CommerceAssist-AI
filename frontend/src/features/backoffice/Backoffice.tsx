@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Link } from "react-router-dom";
 import { errorMessage } from "../../shared/api/errors";
 import { useAuth } from "../../shared/auth";
 import { categories, money } from "../../shared/catalog";
@@ -12,10 +11,10 @@ type AccountRecord = { id: string; username: string; role: string; is_active: bo
 type DashboardData = {
   total_orders: number;
   orders_by_status: Record<string, number>;
-  fulfilled_revenue: number;
-  pipeline_revenue: number;
-  top_products: { id: string; title: string; brand: string; units_sold: number; sales_amount: number }[];
-  low_stock_products: { id: string; title: string; brand: string; stock: number; price: number }[];
+  fulfilled_revenue?: number;
+  pipeline_revenue?: number;
+  top_products?: { id: string; title: string; brand: string; units_sold: number; sales_amount: number }[];
+  low_stock_products: { id: string; variant_id?: string; title: string; brand: string; stock: number }[];
 };
 
 type AuditRecord = {
@@ -30,6 +29,7 @@ type AuditRecord = {
 export function Backoffice() {
   const { api, user } = useAuth();
   const [metrics, setMetrics] = useState<DashboardData>();
+  const [dashboardError, setDashboardError] = useState("");
   const [audits, setAudits] = useState<AuditRecord[]>([]);
 
   useEffect(() => {
@@ -37,7 +37,9 @@ export function Backoffice() {
     api
       .get("/api/shop/operations/dashboard", { signal: abort.signal })
       .then(({ data }) => setMetrics(data))
-      .catch(() => void 0);
+      .catch(() => {
+        if (!abort.signal.aborted) setDashboardError("Không tải được tổng quan. Vui lòng tải lại trang.");
+      });
     if (user?.role === "admin") {
       api
         .get("/api/shop/operations/audit-logs", { params: { limit: 10 }, signal: abort.signal })
@@ -49,25 +51,20 @@ export function Backoffice() {
 
   return (
     <section className="page-section">
-      <h1>{user?.role === "admin" ? "Quản trị cửa hàng" : "Vận hành cửa hàng"}</h1>
-      <div className="backoffice-grid">
-        <Link className="panel" to="/operations/orders">Xử lý đơn hàng</Link>
-        <Link className="panel" to="/operations/support">Hỗ trợ khách hàng</Link>
-        {user?.role === "admin" && (
-          <>
-            <Link className="panel" to="/manage/inventory">Sản phẩm và tồn kho</Link>
-            <Link className="panel" to="/manage/accounts">Tài khoản và phân quyền</Link>
-            <Link className="panel" to="/manage/assistant">Cấu hình trợ lý</Link>
-          </>
-        )}
-      </div>
+      <h1>{user?.role === "admin" ? "Tổng quan quản trị" : "Tổng quan vận hành"}</h1>
 
+      {dashboardError && <p role="alert">{dashboardError}</p>}
+      {!metrics && !dashboardError && <p role="status">Đang tải tổng quan…</p>}
       {metrics && (
-        <div className="checkout-grid" style={{ marginTop: "1.5rem" }}>
+        <div className="checkout-grid" style={{ marginTop: "1rem" }}>
           <div className="panel form-stack">
-            <h2>Tổng quan vận hành</h2>
-            <p><strong>Doanh thu hoàn tất:</strong> {money(metrics.fulfilled_revenue)}</p>
-            <p><strong>Doanh thu đang xử lý:</strong> {money(metrics.pipeline_revenue)}</p>
+            <h2>Đơn hàng {user?.role === "admin" ? "& Doanh thu" : ""}</h2>
+            {user?.role === "admin" && metrics.fulfilled_revenue !== undefined && (
+              <>
+                <p><strong>Doanh thu hoàn tất:</strong> {money(metrics.fulfilled_revenue)}</p>
+                <p><strong>Doanh thu đang xử lý:</strong> {money(metrics.pipeline_revenue ?? 0)}</p>
+              </>
+            )}
             <p><strong>Tổng số đơn hàng:</strong> {metrics.total_orders}</p>
             <p>
               Chờ xử lý: {metrics.orders_by_status.pending ?? 0} · Đã xác nhận: {metrics.orders_by_status.confirmed ?? 0} ·
@@ -75,17 +72,21 @@ export function Backoffice() {
               Hủy: {metrics.orders_by_status.cancelled ?? 0}
             </p>
 
-            <h3>Top sản phẩm bán chạy</h3>
-            {metrics.top_products.length === 0 ? (
-              <p>Chưa có dữ liệu bán hàng.</p>
-            ) : (
-              <ul>
-                {metrics.top_products.map(item => (
-                  <li key={item.id}>
-                    {item.title} ({item.brand}) — {item.units_sold} sp · {money(item.sales_amount)}
-                  </li>
-                ))}
-              </ul>
+            {user?.role === "admin" && metrics.top_products && (
+              <>
+                <h3>Top sản phẩm bán chạy</h3>
+                {metrics.top_products.length === 0 ? (
+                  <p>Chưa có dữ liệu bán hàng.</p>
+                ) : (
+                  <ul>
+                    {metrics.top_products.map(item => (
+                      <li key={item.id}>
+                        {item.title} ({item.brand}) — {item.units_sold} sp · {money(item.sales_amount)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
             )}
           </div>
 
@@ -96,7 +97,7 @@ export function Backoffice() {
             ) : (
               <ul>
                 {metrics.low_stock_products.map(item => (
-                  <li key={item.id}>
+                  <li key={item.variant_id ?? item.id}>
                     {item.title} ({item.brand}) — Còn <strong>{item.stock}</strong>
                   </li>
                 ))}
@@ -234,6 +235,7 @@ export function Inventory() {
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<Product>();
   const [variants, setVariants] = useState<ProductVariant[]>([]);
+  const [inventoryVersion, setInventoryVersion] = useState(0);
   const [formVersion, setFormVersion] = useState(0);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -245,6 +247,7 @@ export function Inventory() {
     api
       .get(base, { params: { q: q.trim() || undefined, page, size }, signal: abort.signal })
       .then(res => {
+        if (abort.signal.aborted) return;
         setProducts(res.data);
         setTotal(Number(res.headers["x-total-count"] ?? res.data.length));
       })
@@ -252,15 +255,19 @@ export function Inventory() {
         if (!abort.signal.aborted) setNotice("Không tải được danh sách sản phẩm.");
       });
     return () => abort.abort();
-  }, [api, page, q]);
+  }, [api, page, q, inventoryVersion]);
 
   useEffect(() => {
     if (!selected) return;
     const abort = new AbortController();
     api
-      .get(`/api/shop/catalog/${selected.id}`, { signal: abort.signal })
-      .then(({ data }) => setVariants(data.variants ?? []))
-      .catch(() => void 0);
+      .get(`${base}/${selected.id}/variants`, { signal: abort.signal })
+      .then(({ data }) => {
+        if (!abort.signal.aborted) setVariants(data);
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setNotice("Không tải được phiên bản của sản phẩm.");
+      });
     return () => abort.abort();
   }, [api, selected]);
 
@@ -314,7 +321,7 @@ export function Inventory() {
 
   async function addVariant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected) return;
+    if (!selected || busy) return;
     setBusy(true);
     const form = event.currentTarget;
     const fields = new FormData(form);
@@ -326,6 +333,7 @@ export function Inventory() {
         stock: Number(fields.get("variant_stock")),
       });
       setVariants(prev => [...prev, data]);
+      setInventoryVersion(version => version + 1);
       form.reset();
       setNotice("Đã thêm biến thể SKU.");
     } catch (error) {
@@ -335,10 +343,45 @@ export function Inventory() {
     }
   }
 
+  async function updateVariant(event: FormEvent<HTMLFormElement>, variant: ProductVariant) {
+    event.preventDefault();
+    if (!selected || busy) return;
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    try {
+      const { data } = await api.patch<ProductVariant>(`${base}/${selected.id}/variants/${variant.id}`, {
+        name: fields.get("name"),
+        price: Number(fields.get("price")),
+      });
+      setVariants(current => current.map(row => row.id === data.id ? data : row));
+      setInventoryVersion(version => version + 1);
+      setNotice(`Đã cập nhật phiên bản ${data.sku}.`);
+    } catch (error) {
+      setNotice(errorMessage(error, "Không cập nhật được phiên bản."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function removeVariant(variantId: string) {
-    if (!selected) return;
-    await api.delete(`${base}/${selected.id}/variants/${variantId}`).catch(() => void 0);
-    setVariants(prev => prev.filter(v => v.id !== variantId));
+    if (!selected || busy) return;
+    const target = variants.find(variant => variant.id === variantId);
+    if (!target) return;
+    const fallback = variants.length === 1
+      ? " Cửa hàng sẽ áp dụng lại giá và tồn kho gốc của sản phẩm."
+      : "";
+    if (!window.confirm(`Ngừng bán ${target.name} (${target.sku})?${fallback}`)) return;
+    setBusy(true);
+    try {
+      await api.delete(`${base}/${selected.id}/variants/${variantId}`);
+      setVariants(prev => prev.filter(v => v.id !== variantId));
+      setInventoryVersion(version => version + 1);
+      setNotice("Đã ngừng bán phiên bản.");
+    } catch (error) {
+      setNotice(errorMessage(error, "Không thể ngừng bán phiên bản."));
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -373,17 +416,26 @@ export function Inventory() {
             <button
               key={product.id}
               className="inventory-row inventory-button"
+              aria-pressed={selected?.id === product.id}
               disabled={busy}
               onClick={() => {
                 setSelected(product);
+                setVariants([]);
+                if (window.matchMedia("(max-width: 768px)").matches) {
+                  document.getElementById("inventory-edit")?.scrollIntoView();
+                }
                 setFormVersion(v => v + 1);
               }}
             >
               <span>
                 {product.title}
-                <small>{product.active ? product.category : "Đã ẩn"} · Tồn {product.stock}</small>
+                <small>{product.active ? product.category : "Đã ẩn"} · Tồn {product.variant_stock ?? product.stock}</small>
               </span>
-              <strong>{product.sale_price ? money(product.sale_price) : "Chưa đặt giá bán"}</strong>
+              <strong>
+                {product.variant_price
+                  ? `Từ ${money(product.variant_price)}`
+                  : product.sale_price ? money(product.sale_price) : "Chưa đặt giá bán"}
+              </strong>
             </button>
           ))}
           {total > size && (
@@ -396,14 +448,15 @@ export function Inventory() {
         </div>
 
         <div className="form-stack">
-          <form key={formVersion} className="panel form-stack" onSubmit={save}>
+          <form key={formVersion} id="inventory-edit" className="panel form-stack" onSubmit={save}>
             <h2>{selected ? "Chỉnh sửa sản phẩm" : "Sản phẩm mới"}</h2>
+            {selected && <a href="#inventory-skus">Quản lý phiên bản và giá ({variants.length}) ↓</a>}
             <label>Tên sản phẩm<input name="title" defaultValue={selected?.title} required minLength={2} maxLength={600} /></label>
             <label>Hãng<input name="brand" defaultValue={selected?.brand} required maxLength={80} /></label>
             <label>Danh mục<select name="category" defaultValue={selected?.category}>{categories.map(([name]) => <option key={name}>{name}</option>)}</select></label>
             <label>Mô tả / cấu hình<textarea name="description" defaultValue={selected?.description} maxLength={2000} /></label>
-            <label>Giá bán VND (0 để chưa mở bán)<input name="price" type="number" defaultValue={selected?.sale_price ?? 0} min={0} max={999999999} required /></label>
-            <label>Tồn kho<input name="stock" type="number" defaultValue={selected?.stock ?? 0} min={0} max={100000} required /></label>
+            <label>Giá bán gốc (₫)<input name="price" type="number" defaultValue={selected?.sale_price ?? 0} readOnly={variants.length > 0} min={0} max={999999999} required /></label>
+            <label>Tồn kho gốc<input name="stock" type="number" defaultValue={selected?.stock ?? 0} readOnly={variants.length > 0} min={0} max={100000} required /></label>
             <label>Điểm đánh giá<input name="rating" type="number" defaultValue={selected?.rating ?? 0} min={0} max={5} step="0.01" /></label>
             <label>Ảnh đại diện chính<input name="image" type="file" accept="image/jpeg,image/png,image/webp" /></label>
             {selected && <label>Thêm ảnh vào thư viện ảnh<input name="extra_image" type="file" accept="image/jpeg,image/png,image/webp" /></label>}
@@ -412,16 +465,23 @@ export function Inventory() {
           </form>
 
           {selected && (
-            <div className="panel form-stack">
-              <h3>Biến thể / SKU ({variants.length})</h3>
+            <div className="panel form-stack" id="inventory-skus">
+              <h3>Phiên bản đang bán ({variants.length})</h3>
+              <p>Giá và tồn kho từng phiên bản được dùng khi đặt hàng. Khi ngừng bán phiên bản cuối cùng, cửa hàng dùng lại giá và tồn kho gốc.</p>
               {variants.map(v => (
-                <div className="inventory-row" key={v.id}>
-                  <span><strong>{v.name}</strong><small>{v.sku} · Tồn {v.stock}</small></span>
+                <form className="sku-edit" key={v.id} onSubmit={event => void updateVariant(event, v)}>
+                  <strong>{v.sku} · Tồn {v.stock}</strong>
+                  <label>Tên phiên bản
+                    <input name="name" required minLength={2} maxLength={120} defaultValue={v.name} />
+                  </label>
+                  <label>Giá bán (₫)
+                    <input name="price" type="number" required min={1} max={999999999} defaultValue={v.price} />
+                  </label>
                   <div className="button-row">
-                    <strong>{money(v.price)}</strong>
-                    <button type="button" className="secondary" onClick={() => void removeVariant(v.id)}>Xóa</button>
+                    <button className="primary" disabled={busy}>Lưu phiên bản</button>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => void removeVariant(v.id)}>Ngừng bán</button>
                   </div>
-                </div>
+                </form>
               ))}
               <form className="form-stack" onSubmit={addVariant}>
                 <label>Mã SKU<input name="sku" required placeholder="VD: IP16-BLK-256" maxLength={80} /></label>

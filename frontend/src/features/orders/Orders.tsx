@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { errorMessage } from "../../shared/api/errors";
 import { useAuth } from "../../shared/auth";
 import { money, ProductImage } from "../../shared/catalog";
-import { useBasket } from "./basketContext";
+import { basketItem, useBasket } from "./basketContext";
 import "./orders.css";
 
 type Order = {
@@ -22,7 +22,7 @@ type Order = {
   address: string;
   phone: string;
   created_at: string;
-  items: { product_id?: string; title: string; quantity: number; price: number }[];
+  items: { product_id?: string; variant_name?: string; variant_sku?: string; title: string; quantity: number; price: number }[];
 };
 
 type SavedAddress = {
@@ -56,9 +56,80 @@ const paymentStatuses: Record<string, string> = {
   refunded: "Đã hoàn tiền",
 };
 
+export function CartPage() {
+  const { user } = useAuth();
+  const { lines, change, syncing, syncError } = useBasket();
+  const subtotal = lines.reduce((sum, line) => sum + line.quantity * line.product.price, 0);
+  const shipping = subtotal > 0 && subtotal < 5_000_000 ? 30_000 : 0;
+  const total = subtotal + shipping;
+
+  return (
+    <section className="page-section">
+      <h1>Giỏ hàng</h1>
+      {syncError && <p role="alert" className="error">{syncError}</p>}
+      {syncing && !lines.length ? <p role="status">Đang tải giỏ hàng…</p> : lines.length === 0 ? (
+        <div className="panel empty">
+          <p>Giỏ hàng đang trống.</p>
+          <Link className="primary" to="/products">Xem sản phẩm</Link>
+        </div>
+      ) : (
+        <div className="checkout-grid">
+          <div className="panel">
+            {lines.map(({ product, quantity }) => (
+              <div className="basket-line" key={product.variant_id ?? product.id}>
+                <ProductImage product={product} />
+                <div>
+                  <Link to={`/product/${product.id}`}>{product.title}</Link>
+                  {product.variant_id && <p>{product.variant_name} · {product.variant_sku}</p>}
+                  <strong>{money(product.price)}</strong>
+                </div>
+                <div className="quantity">
+                  <button
+                    aria-label={`Giảm số lượng ${product.title} ${product.variant_name ?? ""}`}
+                    disabled={syncing}
+                    onClick={() => change(product, quantity - 1)}
+                  >
+                    −
+                  </button>
+                  <span>{quantity}</span>
+                  <button
+                    aria-label={`Tăng số lượng ${product.title} ${product.variant_name ?? ""}`}
+                    disabled={syncing || quantity >= Math.min(product.stock, 20)}
+                    onClick={() => change(product, quantity + 1)}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="panel form-stack">
+            <h2>Tóm tắt đơn hàng</h2>
+            <p>Tạm tính: <strong>{money(subtotal)}</strong></p>
+            <p>Phí giao hàng dự kiến: <strong>{shipping ? money(shipping) : "Miễn phí (đơn từ 5.000.000 ₫)"}</strong></p>
+            <strong className="detail-price">{money(total)}</strong>
+            {syncing ? <p role="status">Đang cập nhật giỏ hàng…</p> : user ? (
+              <Link className="primary" to="/checkout">Tiến hành đặt hàng</Link>
+            ) : (
+              <>
+                <p>Đăng nhập để đồng bộ giỏ hàng, áp mã giảm giá và chọn phương thức thanh toán.</p>
+                <Link className="primary" to="/login" state={{ from: { pathname: "/checkout" } }}>
+                  Đăng nhập để đặt hàng
+                </Link>
+              </>
+            )}
+            <Link className="secondary" to="/products">Tiếp tục mua sắm</Link>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function CheckoutPage() {
   const { api, user } = useAuth();
-  const { lines, change, clear } = useBasket();
+  const { lines, clear, syncing, syncError } = useBasket();
   const navigate = useNavigate();
   const requestId = useRef("");
   const [busy, setBusy] = useState(false);
@@ -73,7 +144,7 @@ export function CheckoutPage() {
   const [appliedVoucher, setAppliedVoucher] = useState<{ signature: string; summary: PricingSummary } | null>(null);
 
   const subtotal = lines.reduce((sum, line) => sum + line.quantity * line.product.price, 0);
-  const basketSignature = lines.map(line => `${line.product.id}:${line.quantity}`).join("|");
+  const basketSignature = lines.map(line => `${line.product.id}:${line.product.variant_id ?? ""}:${line.quantity}:${line.product.price}`).join("|");
   const activeVoucher = appliedVoucher?.signature === basketSignature ? appliedVoucher.summary : null;
   const defaultShipping = subtotal > 0 && subtotal < 5_000_000 ? 30_000 : 0;
   const effectiveShipping = activeVoucher ? activeVoucher.shipping_fee : defaultShipping;
@@ -135,7 +206,7 @@ export function CheckoutPage() {
         payment_method: paymentMethod,
         voucher_code: activeVoucher?.voucher_code ?? null,
         request_id: requestId.current,
-        items: lines.map(line => ({ id: line.product.id, quantity: line.quantity })),
+        items: lines.map(line => ({ ...basketItem(line), expected_price: line.product.price })),
       });
       requestId.current = "";
       clear();
@@ -153,39 +224,30 @@ export function CheckoutPage() {
 
   return (
     <section className="page-section">
-      <h1>Giỏ hàng</h1>
-      {lines.length === 0 ? (
+      <div className="section-title">
+        <h1>Đặt hàng</h1>
+        <Link to="/cart">← Quay lại giỏ hàng</Link>
+      </div>
+      {syncError ? <p role="alert" className="error">{syncError}</p> : syncing ? (
+        <p role="status">Đang đồng bộ giỏ hàng…</p>
+      ) : lines.length === 0 ? (
         <div className="panel empty">
-          <p>Giỏ hàng đang trống.</p>
-          <Link className="primary" to="/">Xem sản phẩm</Link>
+          <p>Giỏ hàng đang trống. Vui lòng chọn sản phẩm trước khi đặt hàng.</p>
+          <Link className="primary" to="/products">Xem sản phẩm</Link>
         </div>
       ) : (
         <div className="checkout-grid">
-          <div className="panel">
+          <div className="panel form-stack">
+            <h2>Sản phẩm đặt mua ({lines.reduce((sum, l) => sum + l.quantity, 0)})</h2>
             {lines.map(({ product, quantity }) => (
-              <div className="basket-line" key={product.id}>
+              <div className="basket-line" key={product.variant_id ?? product.id}>
                 <ProductImage product={product} />
                 <div>
                   <Link to={`/product/${product.id}`}>{product.title}</Link>
-                  <strong>{money(product.price)}</strong>
+                  {product.variant_id && <p>{product.variant_name} · {product.variant_sku}</p>}
+                  <p>Số lượng: {quantity} × {money(product.price)}</p>
                 </div>
-                <div className="quantity">
-                  <button
-                    aria-label={`Giảm số lượng ${product.title}`}
-                    disabled={busy}
-                    onClick={() => change(product.id, quantity - 1)}
-                  >
-                    −
-                  </button>
-                  <span>{quantity}</span>
-                  <button
-                    aria-label={`Tăng số lượng ${product.title}`}
-                    disabled={busy || quantity >= Math.min(product.stock, 20)}
-                    onClick={() => change(product.id, quantity + 1)}
-                  >
-                    +
-                  </button>
-                </div>
+                <strong>{money(product.price * quantity)}</strong>
               </div>
             ))}
           </div>
@@ -412,7 +474,11 @@ export function OrdersPage({ operations = false }: { operations?: boolean }) {
               <p>{order.recipient} · {order.phone} · {order.address}</p>
               <ul>
                 {order.items.map((item, index) => (
-                  <li key={index}>{item.title} × {item.quantity} · {money(item.price)}</li>
+                  <li key={index}>
+                    {item.title}
+                    {item.variant_name && ` · ${item.variant_name} (${item.variant_sku})`}
+                    {" "}× {item.quantity} · {money(item.price)}
+                  </li>
                 ))}
               </ul>
               <p>

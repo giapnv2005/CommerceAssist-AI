@@ -19,7 +19,7 @@ export function Account({ register = false }: { register?: boolean }) {
   const location = useLocation();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const destination = location.state?.from?.pathname || "/";
+  const destination = location.state?.from || "/";
   if (user) return <Navigate to={destination} replace />;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError("");
@@ -42,7 +42,9 @@ export function Account({ register = false }: { register?: boolean }) {
       {register && <label>Xác nhận mật khẩu<input name="confirm_password" type="password" required minLength={8} autoComplete="new-password" /></label>}
       {error && <p className="error" role="alert">{error}</p>}
       <button className="primary" disabled={busy}>{register ? "Đăng ký" : "Đăng nhập"}</button>
-      <Link to={register ? "/login" : "/register"}>{register ? "Đã có tài khoản? Đăng nhập" : "Chưa có tài khoản? Đăng ký"}</Link>
+      <Link to={register ? "/login" : "/register"} state={location.state}>
+        {register ? "Đã có tài khoản? Đăng nhập" : "Chưa có tài khoản? Đăng ký"}
+      </Link>
     </form>
   </section>;
 }

@@ -81,7 +81,7 @@ try {
   await waitText("Công nghệ");
   await until(() => evaluate("document.querySelectorAll('.product-card').length > 0"), "product cards");
   if (catalogOnly) {
-    await cdp("Page.navigate", { url: `${origin}/?category=Laptop` });
+    await cdp("Page.navigate", { url: `${origin}/products?category=Laptop` });
     await until(() => evaluate("document.querySelectorAll('.product-card').length === 12"), "laptop catalog first page");
     await cdp("Page.navigate", { url: `${origin}/product/${item.id}` });
     await waitText(item.title);
@@ -95,7 +95,7 @@ try {
   await click(".site-search button");
   await waitText("Kết quả cho");
   await waitText(item.title);
-  await click(`.product-card[href="/product/${item.id}"]`);
+  await click(`.product-card-link[href="/product/${item.id}"]`);
   await waitText("Thêm vào giỏ");
   if (item.source_url) {
     await waitText("Thông số kỹ thuật");

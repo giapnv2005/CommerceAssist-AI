@@ -34,6 +34,7 @@
 }
 
 .inventory-button {
+  grid-template-columns: minmax(0, 1fr) auto;
   inline-size: 100%;
   text-align: start;
   border: 0;
@@ -45,4 +46,269 @@
 
 .inventory-button:hover {
   color: var(--accent);
+}
+
+.inventory-button strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .inventory-button {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+}
+
+.admin-shell {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.admin-sidebar {
+  position: sticky;
+  top: 82px;
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+}
+
+.admin-shell .inventory-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-main .stock-filters input[type="search"] {
+  flex: 1 1 270px;
+  max-width: 100%;
+}
+
+.admin-main .stock-filters .checkbox {
+  min-block-size: 40px;
+}
+
+#inventory-edit,
+#inventory-skus,
+.admin-main .form-stack .sku-edit {
+  scroll-margin-top: 86px;
+}
+
+.admin-main .form-stack input[readonly] {
+  background-color: var(--bg-muted);
+  color: var(--muted);
+}
+
+.admin-shell .inventory-button[aria-pressed="true"] {
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.admin-main .record-list {
+  gap: 10px;
+}
+
+.admin-main input[type=search] {
+  width: 100%;
+}
+
+@media (max-width: 640px) {
+
+  .admin-main .button-row input:not([type=checkbox]) {
+    flex: 1 1 120px;
+    min-width: 0;
+  }
+}
+
+.admin-role-badge {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-role-badge span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.admin-nav {
+  display: grid;
+  gap: 1rem;
+}
+
+.admin-nav-group {
+  display: grid;
+  gap: 4px;
+}
+
+.admin-nav-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding: 0 0.5rem 0.25rem;
+}
+
+.admin-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.admin-nav-link:hover {
+  background: var(--bg-muted);
+}
+
+.admin-nav-link.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.admin-main {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stock-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem;
+}
+
+.stock-record .section-title {
+  margin: 0;
+}
+
+.stock-record .button-row {
+  flex-wrap: wrap;
+}
+
+.stock-record input,
+.admin-main input[aria-label="Tìm sản phẩm"] {
+  padding: 9px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.stock-record code {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+@media (max-width: 1140px) {
+  .stock-record {
+    grid-template-columns: 1fr;
+  }
+}
+
+.review-reply-box {
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  background: var(--bg-muted);
+  border: 1px solid var(--line);
+}
+
+.review-reply-box p {
+  margin: 0.25rem 0 0;
+}
+
+@media (max-width: 900px) {
+  .admin-shell {
+    grid-template-columns: 1fr;
+  }
+  .admin-sidebar {
+    position: static;
+    max-height: none;
+    padding: 12px;
+  }
+  .admin-nav-group {
+    display: flex;
+    align-items: center;
+    overflow-x: auto;
+  }
+  .admin-nav-link {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .admin-nav-label {
+    display: none;
+  }
+}
+
+.sku-edit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-block: 16px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.sku-edit strong,
+.sku-edit .button-row {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
+
+.admin-main .form-stack,
+.admin-main .panel,
+.admin-main .button-row > input {
+  min-inline-size: 0;
+}
+
+.admin-main .button-row {
+  flex-wrap: wrap;
+}
+
+.operations-shell {
+  width: min(1440px, calc(100% - 36px));
+}
+
+@media (max-width: 600px) {
+  .operations-shell {
+    width: calc(100% - 20px);
+  }
+
+  .admin-shell {
+    gap: 14px;
+  }
+
+  .admin-role-badge {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .sku-edit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.admin-main .stock-record input[type="number"] {
+  max-width: 100%;
+  inline-size: 114px;
+}
+
+@media (max-width: 600px) {
+  .admin-main .stock-filters input[type="search"] {
+    flex: 1 1 100%;
+  }
+
+  .admin-main .stock-record .button-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 }

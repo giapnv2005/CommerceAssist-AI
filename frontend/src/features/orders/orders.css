@@ -1,6 +1,6 @@
 .basket-line {
   display: grid;
-  grid-template-columns: 76px 1fr auto;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
   padding-block: 14px;
@@ -45,4 +45,26 @@
 
 .quantity button:hover:not(:disabled) {
   background: var(--bg-muted);
+}
+
+@media (max-width: 560px) {
+  .basket-line {
+    grid-template-columns: 62px minmax(0, 1fr);
+    gap: 10px;
+    overflow-wrap: anywhere;
+  }
+
+  .basket-line .quantity {
+    grid-column: 2;
+  }
+
+  .basket-line > strong {
+    grid-column: 2;
+    white-space: nowrap;
+  }
+
+  .quantity button {
+    inline-size: 40px;
+    block-size: 40px;
+  }
 }

@@ -13,11 +13,13 @@ router = APIRouter(prefix="/cart", tags=["shop cart"])
 
 
 class QuantityInput(BaseModel):
+    variant_id: UUID | None = None
     quantity: int = Field(ge=0, le=20)
 
 
 class GuestLine(BaseModel):
     id: UUID
+    variant_id: UUID | None = None
     quantity: int = Field(ge=1, le=20)
 
 
@@ -38,17 +40,18 @@ def upsert_item(
     db: Session = Depends(get_db),
     images=Depends(get_image_service),
 ):
-    return set_item_quantity(db, user, product_id, data.quantity, images)
+    return set_item_quantity(db, user, product_id, data.quantity, images, data.variant_id)
 
 
 @router.delete("/items/{product_id}")
 def delete_item(
     product_id: UUID,
+    variant_id: UUID | None = None,
     user=Depends(require_customer),
     db: Session = Depends(get_db),
     images=Depends(get_image_service),
 ):
-    return set_item_quantity(db, user, product_id, 0, images)
+    return set_item_quantity(db, user, product_id, 0, images, variant_id)
 
 
 @router.post("/merge")
@@ -58,7 +61,7 @@ def merge_cart(
     db: Session = Depends(get_db),
     images=Depends(get_image_service),
 ):
-    return merge_guest_items(db, user, [(item.id, item.quantity) for item in data.items], images)
+    return merge_guest_items(db, user, data.items, images)
 
 
 @router.delete("")

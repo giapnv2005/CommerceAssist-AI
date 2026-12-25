@@ -2,21 +2,20 @@ import { Link } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { categoryItems } from "../../../shared/catalog";
 
-export function CategoryStrip({ activeCategory }: { activeCategory: string }) {
+export function CategoryStrip() {
   return (
     <section className="category-section module-card" aria-label="Danh mục nổi bật">
       <div className="section-title">
         <h2>Danh mục sản phẩm</h2>
-        <a href="#san-pham">
+        <Link to="/products">
           Xem tất cả <ArrowRight size={15} aria-hidden="true" />
-        </a>
+        </Link>
       </div>
       <div className="category-grid">
         {categoryItems.map(({ name, icon: Icon }) => (
           <Link
             key={name}
-            className={activeCategory === name ? "selected" : ""}
-            to={`/?category=${encodeURIComponent(name)}`}
+            to={`/products?category=${encodeURIComponent(name)}`}
           >
             <span className="category-icon-wrap" aria-hidden="true">
               <Icon size={22} strokeWidth={1.75} />
